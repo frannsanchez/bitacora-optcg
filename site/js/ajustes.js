@@ -21,6 +21,10 @@ App.register({
       try {
         const data = JSON.parse(await e.target.files[0].text());
         if (!data || data.app !== 'bitacora-optcg' || !Array.isArray(data.mazos)) throw new Error('formato');
+        const now = Decks.all().length;
+        const yes = await App.confirm({ title: '¿Restaurar el respaldo?', text: `Tus ${App.plural(now, 'mazo', 'mazos')} de este dispositivo se reemplazan por ${App.plural(data.mazos.length, 'el del archivo', 'los del archivo')} (${data.mazos.length}).`, ok: 'Restaurar', danger: true });
+        e.target.value = '';
+        if (!yes) return;
         const before = Decks.all().slice();
         Decks.replaceAll(data.mazos);
         if (data.letal) App.store.set('optcg-letal-v1', data.letal);

@@ -121,6 +121,27 @@ const App = (() => {
       ta.remove(); toast(ok ? msg : 'No pude copiar: seleccioná el texto a mano'); return ok;
     }
   }
+  // ---- confirmación antes de algo que borra (diálogo de la app; Cancelar queda elegido de entrada) ----
+  function confirm({ title, text = '', ok = 'Aceptar', cancel = 'Cancelar', danger = false }) {
+    return new Promise(resolve => {
+      const prev = document.activeElement;
+      const d = document.createElement('dialog');
+      if (typeof d.showModal !== 'function') { resolve(window.confirm(text ? `${title}\n\n${text}` : title)); return; }
+      d.className = 'dlg';
+      d.setAttribute('aria-labelledby', 'dlg-t');
+      d.innerHTML = `<form method="dialog"><h2 id="dlg-t">${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
+        <div class="dlg-act"><button value="no" class="btn ghost">${esc(cancel)}</button><button value="si" class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div></form>`;
+      document.body.appendChild(d);
+      d.addEventListener('close', () => {
+        d.remove();
+        if (prev && prev.isConnected && prev.focus) prev.focus();
+        resolve(d.returnValue === 'si');
+      }, { once: true });
+      d.addEventListener('click', e => { if (e.target === d) d.close('no'); }); // tocar afuera = cancelar
+      d.showModal();
+      d.querySelector('[value="no"]').focus();
+    });
+  }
   function download(name, text, type = 'application/json') {
     const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -370,9 +391,9 @@ const App = (() => {
   }
 
   // número de versión: tiene que coincidir con CACHE en sw.js ('bitacora-vN'); se muestra en Ajustes
-  const VERSION = 13;
+  const VERSION = 14;
 
-  return { $, $$, esc, money, ars, inPesos, Fx, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, copy, download, Prices, Cards, imgUrl, start, VERSION };
+  return { $, $$, esc, confirm, money, ars, inPesos, Fx, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, copy, download, Prices, Cards, imgUrl, start, VERSION };
 })();
 
 /* ---------- Inicio ---------- */

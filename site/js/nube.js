@@ -952,7 +952,13 @@ App.register({
       if (t.closest('#cu-retry')) { Cloud.boot(); return; }
       if (t.closest('#cu-check')) { Cloud.checkEmail().then(() => { if (Cloud.account().pending) App.toast('Todavía no se confirmó. Tocá el link del mail y volvé.'); }); return; }
       if (t.closest('#cu-out')) { this.mode = 'entrar'; Cloud.signOut(false); return; }
-      if (t.closest('#cu-out-clear')) { this.mode = 'entrar'; Cloud.signOut(true).then(() => App.toast('Saliste y se borraron tus mazos de este dispositivo')); return; }
+      if (t.closest('#cu-out-clear')) {
+        App.confirm({ title: '¿Salir y borrar tus mazos de este dispositivo?', text: 'Los que ya están guardados en tu cuenta los recuperás cuando vuelvas a entrar.', ok: 'Salir y borrar', danger: true }).then(yes => {
+          if (!yes) return;
+          this.mode = 'entrar'; Cloud.signOut(true).then(() => App.toast('Saliste y se borraron tus mazos de este dispositivo'));
+        });
+        return;
+      }
     });
     el.addEventListener('submit', async e => {
       e.preventDefault();

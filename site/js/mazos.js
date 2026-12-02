@@ -216,7 +216,9 @@ App.register({
       const t = e.target;
       const deck = this.deck;
       if (t.closest('[data-act="edit"]')) { this.editing = true; this.draft = null; this.render(); return; }
+      // "Cancelar" y el "volver" de arriba mientras editás: la dirección no cambia al editar, así que lo resolvemos acá
       if (t.closest('[data-act="cancel"]')) {
+        e.preventDefault();
         if (this.isNew) { App.go('mazos'); return; }
         this.editing = false; this.render(); return;
       }
@@ -237,10 +239,17 @@ App.register({
         const c = Decks.make(`${deck.name} (copia)`, deck.cards, kindOf(deck));
         Decks.add(c); App.toast(`Duplicaste ${Decks.isList(deck) ? 'la lista' : 'el mazo'}`); App.go('mazo', c.id); return;
       }
-      if (t.closest('[data-act="del"]') && deck) {
-        const r = Decks.remove(deck.id);
-        App.go('mazos');
-        App.toast(`Borraste “${deck.name}”`, 'Deshacer', () => { Decks.restore(r); App.go('mazo', deck.id); });
+      if (t.closest('[data-act="del"]') && deck && !this.ro) {
+        const list = Decks.isList(deck);
+        const inCloud = typeof Cloud !== 'undefined' && Cloud.state.status === 'in';
+        const lab = inCloud ? Cloud.shareLabel(deck) : '';
+        const text = `Se borra de este dispositivo${inCloud ? ' y de tu cuenta' : ''}.${lab && lab !== 'Privado' ? ` Deja de estar ${lab.charAt(0).toLowerCase()}${lab.slice(1)}.` : ''}`;
+        App.confirm({ title: `¿Borrar “${deck.name}”?`, text, ok: list ? 'Borrar lista' : 'Borrar mazo', danger: true }).then(yes => {
+          if (!yes || !Decks.get(deck.id)) return;
+          const r = Decks.remove(deck.id);
+          App.go('mazos');
+          App.toast(`Borraste “${deck.name}”`, 'Deshacer', () => { Decks.restore(r); App.go('mazo', deck.id); });
+        });
         return;
       }
       const tb = t.closest('[data-tab]');
@@ -532,7 +541,7 @@ App.register({
         : `<button type="button" class="btn primary" data-act="save">Guardar ${list ? 'lista' : 'mazo'}</button>
            <button type="button" class="btn ghost" data-act="cancel">Cancelar</button>`;
     this.el.innerHTML = `
-      <a class="back" href="${d ? `#mazo/${encodeURIComponent(d.id)}` : '#mazos'}">${ICONS.back}${d ? (list ? 'Volver a la lista' : 'Volver al mazo') : 'Mazos'}</a>
+      <a class="back" href="${d ? `#mazo/${encodeURIComponent(d.id)}` : '#mazos'}" data-act="cancel">${ICONS.back}${d ? (list ? 'Volver a la lista' : 'Volver al mazo') : 'Mazos'}</a>
       <div class="ed">
         <h1>${d ? (list ? 'Editar lista' : 'Editar mazo') : (list ? 'Nueva lista' : 'Nuevo mazo')}</h1>
         <div class="card">
