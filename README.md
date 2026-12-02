@@ -13,17 +13,19 @@ Funciona en el celular y en la PC, desde el navegador: **[frannsanchez.github.io
 Un índice con todas las cartas del juego y su imagen.
 
 - Buscás por nombre, número, tripulación o por algo que diga el texto de la carta.
-- Filtrás por edición, color, tipo (líder, personaje, evento, escenario) y costo.
+- Filtrás por edición, tipo (líder, personaje, evento, escenario), costo y hasta 2 colores a la vez, como un líder: por ejemplo, todos los Zoro rojos y verdes.
 - Ves cada versión por separado: la común, las paralelas, las manga, las SP, etc., cada una con su propio precio.
 - Al tocar una carta se abre su ficha: la imagen grande, el texto, el poder, el counter, sus versiones y lo que sale cada una. Hay un link a TCGplayer para comprarla.
 
-### Armar mazos y ver cuánto cuestan
+### Armar mazos y listas de cartas, y ver cuánto cuestan
 
-- **Creás un mazo de dos formas:** eligiendo las cartas mirando las imágenes (tocás + en cada una) o pegando la lista que te da el simulador o cualquier página de mazos.
+- **Creás un mazo de dos formas:** eligiendo las cartas mirando las imágenes (tocás + en cada una) o pegando la lista que te da el simulador o cualquier página de mazos. Mientras armás, el buscador muestra solo los colores de tu líder.
+- **Listas de cartas:** además de mazos, podés armar listas sin líder ni límites (cualquier cantidad de copias) para anotar lo que querés comprar o mostrar lo que vendés.
 - **El precio total aparece bien grande**, y abajo ves cuánto suma cada carta.
-- **Elegís la versión de cada carta:** si tenés la paralela o querés comprar la común, la marcás y el precio se ajusta.
+- **Mezclás versiones de una misma carta:** por ejemplo, 3 comunes y 1 paralela. Cada copia cuenta con el precio de su versión, así ves lo que vale tu mazo de verdad.
 - **"Lo que más pesa"** te muestra qué cartas encarecen el mazo, por si buscás reemplazos más baratos.
 - **La app te avisa** si el mazo no tiene 50 cartas o si te pasaste de 4 copias de alguna.
+- **Lista visual:** genera una imagen con el arte de cada carta y sus cantidades (y los precios, si querés) para descargarla o mandarla por WhatsApp.
 - Podés ver las cartas en lista o como grilla de imágenes, ordenarlas de la más cara a la más barata, duplicar un mazo, copiar la lista para pegarla en el simulador o borrarlo (con opción de deshacer).
 
 ### Tu usuario
@@ -85,7 +87,7 @@ site/                    lo que se publica
   index.html             estructura: barra lateral (PC), pestañas (celular) y una <section> por herramienta
   css/app.css            colores, letra y componentes (tokens en :root)
   js/core.js             App: navegación por #hash, guardado, precios, fichas de cartas, íconos, avisos
-  js/mazos.js            Decks (datos, lectura de listas, precio) y las vistas de mazos
+  js/mazos.js            Decks (datos, lectura de listas, precio), las vistas de mazos y la lista visual
   js/cartas.js           CardUI, índice de cartas, ficha y modo armado
   js/letal.js            pantalla de la calculadora
   js/letal-engine.js     motor de cálculo (sin interfaz)
@@ -126,7 +128,7 @@ Usa Firebase Authentication (mail y contraseña) y Firestore. El SDK se carga so
 |---|---|
 | `usernames/<usuario>` | `{ uid }`: reserva el nombre para una sola cuenta |
 | `users/<uid>` | `{ username, groups[], creado }`: solo lo lee su dueño |
-| `decks/<id>` | el mazo, privado; `groups` dice dónde está compartido |
+| `decks/<id>` | el mazo o la lista, privado; `groups` dice dónde está compartido, `kind: 'lista'` marca las listas; hasta 200 líneas (una por versión de cada carta) |
 | `groups/<gid>` | `{ name, owner, code, created }` |
 | `codes/<código>` | `{ group }`: el id es el código, solo lo encuentra quien lo sabe |
 | `groups/<gid>/members/<uid>` | `{ username, joined, via }` |

@@ -19,53 +19,80 @@ const CardUI = (() => {
   // la versión que usa una línea del mazo (la elegida a mano o la automática)
   const lineEntry = line => (line ? Prices.choose(Prices.options(line.num), line.pick) : null);
   const linePid = line => { const e = lineEntry(line); return (e && e.pid) || (line ? basePid(line.num) : null); };
-  // imagen del líder de un mazo, en la versión que usa
+  // imagen de un mazo: su líder; en las listas (o si no hay líder), la carta más cara
   function leaderImg(deck) {
     const L = Decks.leader(deck);
-    return L ? img(linePid(L), Prices.cardName(L.num) || L.num) : '<span class="noimg"></span>';
+    if (L) return img(linePid(L), Prices.cardName(L.num) || L.num);
+    let top = null, best = -1;
+    for (const c of deck.cards) {
+      const e = lineEntry(c); const v = e ? Prices.value(e).v : null;
+      if ((v ?? 0) > best) { best = v ?? 0; top = c; }
+    }
+    return top ? img(linePid(top), Prices.cardName(top.num) || top.num) : '<span class="noimg"></span>';
   }
   // texto de efecto con las palabras clave resaltadas
   const effect = t => esc(t).replace(/\[([^\]]{1,40})\]/g, '<span class="kwe">[$1]</span>').replace(/\n/g, '<br>');
 
-  // agrega o saca copias de una carta en un mazo, cuidando el líder y el máximo de 4.
-  // key: la versión que tocaste (pid|subtipo). Al sumar, esa pasa a ser la versión que usa el mazo.
+  // copias de una carta en un mazo: el total y cuántas hay de cada versión (por producto de TCGplayer)
+  function qtyIn(deck, num) {
+    const byPid = new Map(); let total = 0;
+    if (deck) for (const l of deck.cards) {
+      if (l.num !== num) continue;
+      total += l.qty;
+      const pid = String(linePid(l) || '');
+      byPid.set(pid, (byPid.get(pid) || 0) + l.qty);
+    }
+    return { total, byPid, of: pid => byPid.get(String(pid)) || 0 };
+  }
+  const vname = e => { const v = e ? Prices.variant(e) : ''; return v ? `“${v}”` : 'común'; };
+
+  // agrega o saca una copia de una versión de una carta (key: pid|subtipo de TCGplayer; sin key, la automática).
+  // En los mazos cuida el líder (uno solo) y el máximo de 4 copias sumando todas las versiones; las listas no tienen límites.
+  // Devuelve cuántas copias de esa carta quedan en total.
   function changeQty(deck, num, delta, key) {
     num = String(num).toUpperCase();
-    const leader = isLeaderCard(num);
-    const line = deck.cards.find(c => c.num === num);
-    const cur = line ? line.qty : 0;
-    let next = Math.max(0, cur + delta);
+    const list = Decks.isList(deck);
+    const leader = !list && isLeaderCard(num);
+    const name = Prices.cardName(num) || num;
+    const opts = Prices.options(num);
+    const auto = Prices.choose(opts, null);
+    const want = key ? opts.find(o => o.key === key) || null : null;
+    const pickOf = e => (!e || (auto && auto.key === e.key) ? null : e.key);
+    const lines = deck.cards.filter(c => c.num === num);
+    const total = lines.reduce((t, c) => t + c.qty, 0);
+    // la línea de esa versión: la que la eligió, o una automática que hoy cae en ese mismo producto
+    const lineFor = e => (e
+      ? lines.find(l => (l.pick || null) === pickOf(e)) || lines.find(l => { const x = lineEntry(l); return x && x.pid === e.pid; })
+      : lines.find(l => !l.pick) || lines[lines.length - 1]);
     let notice = '';
-    if (leader) {
-      next = Math.min(1, next);
-      if (next === 1 && !line) {
+    if (delta > 0) {
+      if (leader) {
         const old = deck.cards.find(c => c.num !== num && isLeaderCard(c.num));
-        if (old) { deck.cards = deck.cards.filter(c => c !== old); notice = `Cambiaste el líder por ${Prices.cardName(num) || num}`; }
-      }
-    } else if (next > 4) { App.toast('Un mazo puede tener hasta 4 copias de cada carta'); next = 4; }
-
-    let pick = line ? line.pick : null;
-    if (delta > 0 && key) {
-      const opts = Prices.options(num);
-      const want = opts.find(o => o.key === key);
-      const auto = Prices.choose(opts, null);
-      const now = line ? Prices.choose(opts, line.pick) : null;
-      if (want && (!line || !now || now.pid !== want.pid)) {
-        pick = auto && auto.pid === want.pid ? null : want.key;
-        if (line && next > 0 && !notice) {
-          const v = Prices.variant(want) || 'común';
-          notice = `${leader || next === 1 ? 'Tu copia' : `Tus ${next} copias`} de ${Prices.cardName(num) || num} ${leader || next === 1 ? 'pasa' : 'pasan'} a la versión ${v.toLowerCase() === 'común' ? 'común' : `“${v}”`}`;
+        if (old) notice = `Cambiaste el líder por ${name}`;
+        const pick = want ? pickOf(want) : (lines[0] ? lines[0].pick : null);
+        if (!old && lines.length === 1 && (lines[0].pick || null) === pick) return total;
+        if (!old && total) notice = `Tu líder pasa a la versión ${vname(want)}`;
+        deck.cards = [{ num, qty: 1, pick }, ...deck.cards.filter(c => c.num !== num && c !== old)];
+      } else {
+        const max = list ? 99 : 4;
+        if (total >= max) { App.toast(list ? 'Llegaste al máximo de 99 copias de una carta' : 'Un mazo puede tener hasta 4 copias de cada carta, sumando todas sus versiones'); return total; }
+        const l = lineFor(want);
+        if (l) l.qty += 1;
+        else {
+          // va al lado de las otras versiones de la misma carta, si las hay
+          const at = deck.cards.reduce((i, c, j) => (c.num === num ? j + 1 : i), deck.cards.length);
+          deck.cards.splice(at, 0, { num, qty: 1, pick: want ? pickOf(want) : null });
         }
       }
+    } else {
+      const l = lineFor(want);
+      if (!l) return total;
+      l.qty -= 1;
     }
-    if (next === cur && pick === (line ? line.pick : null)) return cur;
-    if (next === 0) deck.cards = deck.cards.filter(c => c.num !== num);
-    else if (line) { line.qty = next; line.pick = pick; }
-    else if (leader) deck.cards.unshift({ num, qty: 1, pick });
-    else deck.cards.push({ num, qty: next, pick });
+    deck.cards = Decks.tidy(deck.cards);
     Decks.update(deck);
     if (notice) App.toast(notice);
-    return next;
+    return Decks.qtyOf(deck, num);
   }
 
   // ediciones (grupos de TCGplayer): primero colecciones, después mazos de inicio y al final promos y eventos; lo más nuevo arriba
@@ -104,7 +131,7 @@ const CardUI = (() => {
     return vcache;
   }
 
-  return { img, dots, effect, basePid, fromPrice, isLeaderCard, changeQty, lineEntry, linePid, leaderImg, sets, versions, KIND_NAME, COLOR_CSS };
+  return { img, dots, effect, basePid, fromPrice, isLeaderCard, changeQty, qtyIn, lineEntry, linePid, leaderImg, sets, versions, KIND_NAME, COLOR_CSS };
 })();
 
 /* ---------- índice ---------- */
@@ -115,7 +142,7 @@ App.register({
   init(el) {
     this.el = el;
     const saved = App.store.get('bitacora-indice-v2', {});
-    this.f = { q: '', set: saved.set || '', ver: saved.ver || '', color: '', type: '', cost: '' };
+    this.f = { q: '', set: saved.set || '', ver: saved.ver || '', colors: [], type: '', cost: '' };
     this.limit = 60; this.deck = null;
     el.innerHTML = `
       <div class="vhead"><div><h1>Cartas</h1><p id="ci-status"></p></div></div>
@@ -129,7 +156,9 @@ App.register({
           <label class="fsel"><span>Tipo</span><select class="field" id="ci-type"><option value="">Todos</option>${App.Cards.TYPES.map(t => `<option value="${t}">${App.Cards.typeEs(t)}</option>`).join('')}</select></label>
           <label class="fsel"><span>Costo</span><select class="field" id="ci-cost"><option value="">Todos</option>${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<option value="${n}">${n}</option>`).join('')}<option value="10">10 o más</option></select></label>
         </div>
-        <div class="colors" role="group" aria-label="Color">${App.Cards.COLORS.map(c => `<button type="button" class="cchip" data-color="${c}" aria-pressed="false"><i class="dot" style="background:${CardUI.COLOR_CSS[c]}"></i>${App.Cards.colorEs(c)}</button>`).join('')}</div>
+        <div class="fsel"><span id="ci-colors-l">Color: hasta 2, como un líder</span>
+          <div class="colors" role="group" aria-labelledby="ci-colors-l">${App.Cards.COLORS.map(c => `<button type="button" class="cchip" data-color="${c}" aria-pressed="false"><i class="dot" style="background:${CardUI.COLOR_CSS[c]}"></i>${App.Cards.colorEs(c)}</button>`).join('')}</div>
+        </div>
       </div>
       <p class="note" id="ci-count" aria-live="polite"></p>
       <div class="cgrid" id="ci-grid"></div>
@@ -145,12 +174,19 @@ App.register({
     el.addEventListener('click', e => {
       const t = e.target;
       const cb = t.closest('.cchip');
-      if (cb) { this.f.color = this.f.color === cb.dataset.color ? '' : cb.dataset.color; this.limit = 60; this.render(); return; }
+      if (cb) {
+        // hasta 2 colores (lo máximo que tiene un líder): con un tercero se va el primero que elegiste
+        const col = cb.dataset.color, cur = this.f.colors;
+        this.f.colors = cur.includes(col) ? cur.filter(x => x !== col) : [...cur, col].slice(-2);
+        this.autoColors = false; this.limit = 60; this.render(); return;
+      }
       if (t.closest('#ci-more')) { this.limit += 60; this.render(); return; }
       const q = t.closest('[data-q]');
       if (q && this.deck) {
         const tile = q.closest('.ctile');
         CardUI.changeQty(this.deck, tile.dataset.num, +q.dataset.q, tile.dataset.key);
+        // al elegir el líder, el índice pasa a mostrar sus colores
+        if (CardUI.isLeaderCard(tile.dataset.num)) { this.renderBuilder(); this.render(); return; }
         this.paint(tile.dataset.num); this.renderBuilder(); return;
       }
     });
@@ -158,7 +194,11 @@ App.register({
     App.on('cards', again); App.on('prices', again); App.on('settings', again);
   },
   show(param) {
-    this.deck = param && param.startsWith('mazo:') ? Decks.get(param.slice(5)) : null;
+    const deck = param && param.startsWith('mazo:') ? Decks.get(param.slice(5)) : null;
+    // al salir del modo armado se van los colores que había puesto el líder
+    if (!deck && this.autoColors) { this.f.colors = []; this.autoColors = false; }
+    if (!deck || !this.deck || deck.id !== this.deck.id) this.autoFor = null;
+    this.deck = deck;
     App.Cards.load();
     this.renderBuilder();
     this.render();
@@ -167,27 +207,36 @@ App.register({
     const box = this.el.querySelector('#ci-builder');
     if (!this.deck) { box.innerHTML = ''; return; }
     const k = Decks.counts(this.deck);
-    const lname = k.leader ? (App.Prices.cardName(k.leader.num) || k.leader.num) : 'sin líder';
+    const lname = k.leader ? (App.Prices.cardName(k.leader.num) || k.leader.num) : '';
+    const info = k.list ? App.plural(k.total, 'carta', 'cartas') : `${k.main} de 50 cartas, ${lname ? `líder ${App.esc(lname)}` : 'sin líder'}`;
     box.innerHTML = `<div class="builder">
       <span class="blead">${CardUI.leaderImg(this.deck)}</span>
-      <div><small>Armando</small><b>${App.esc(this.deck.name)}</b><span>${k.main}/50 cartas · Líder: ${App.esc(lname)}</span></div>
+      <div><small>${k.list ? 'Armando la lista' : 'Armando el mazo'}</small><b>${App.esc(this.deck.name)}</b><span>${info}</span></div>
       <a class="btn primary" href="#mazo/${encodeURIComponent(this.deck.id)}">Listo</a>
     </div>`;
   },
-  // cantidades del mazo en las cartas visibles: el número se ve en todas las versiones,
-  // y el borde lleno marca la versión que usa el mazo
-  tileState(num) {
-    const line = this.deck && this.deck.cards.find(c => c.num === num);
-    return { qty: line ? line.qty : 0, pid: line ? CardUI.linePid(line) : null };
-  },
+  // cantidades del mazo en las cartas visibles: cada versión muestra sus copias; el borde punteado
+  // marca que esa carta está en el mazo en otra versión
+  tileState(num) { return CardUI.qtyIn(this.deck, num); },
   paint(num) {
     const s = this.tileState(num);
     this.el.querySelectorAll(`.ctile[data-num="${CSS.escape(num)}"]`).forEach(tile => {
-      tile.querySelector('.qv').textContent = s.qty;
-      tile.classList.toggle('in', s.qty > 0 && String(s.pid) === tile.dataset.pid);
-      tile.classList.toggle('also', s.qty > 0 && String(s.pid) !== tile.dataset.pid);
-      tile.querySelector('[data-q="-1"]').disabled = !s.qty;
+      const own = s.of(tile.dataset.pid);
+      tile.querySelector('.qv').textContent = own;
+      tile.classList.toggle('in', own > 0);
+      tile.classList.toggle('also', !own && s.total > 0);
+      tile.querySelector('[data-q="-1"]').disabled = !own;
     });
+  },
+  // en modo armado, el filtro de color arranca con los colores del líder (y cambia si cambiás de líder)
+  leaderColors() {
+    if (!this.deck) return;
+    const L = Decks.leader(this.deck), c = L && App.Cards.get(L.num);
+    const lc = c && c.colors.length ? c.colors.slice(0, 2) : null;
+    const sig = lc ? lc.join('/') : '';
+    if (!lc || sig === this.autoFor) return;
+    if (this.autoColors || !this.f.colors.length || this.autoFor == null) { this.f.colors = lc; this.autoColors = true; }
+    this.autoFor = sig;
   },
   render() {
     const el = this.el, C = App.Cards, P = App.Prices, { esc, money } = App;
@@ -200,6 +249,7 @@ App.register({
       : 'No pude cargar el índice. Revisá tu conexión.';
     $('#ci-status').textContent = status;
     if (!ready) { $('#ci-grid').innerHTML = ''; $('#ci-count').textContent = ''; $('#ci-more').hidden = true; return; }
+    this.leaderColors();
 
     const sets = CardUI.sets();
     const valid = id => id === 'todas' || sets.some(s => s.id === id);
@@ -218,7 +268,8 @@ App.register({
     selSet.value = set;
     $('#ci-ver').value = this.f.ver; $('#ci-type').value = this.f.type; $('#ci-cost').value = this.f.cost;
     if ($('#ci-q').value !== this.f.q) $('#ci-q').value = this.f.q;
-    el.querySelectorAll('.cchip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === this.f.color)));
+    el.querySelectorAll('.cchip').forEach(b => b.setAttribute('aria-pressed', String(this.f.colors.includes(b.dataset.color))));
+    $('#ci-colors-l').textContent = this.autoColors && this.deck ? 'Color: los de tu líder (podés cambiarlos)' : 'Color: hasta 2, como un líder';
 
     const words = C.norm(q).split(' ').filter(Boolean);
     const { list: all } = CardUI.versions();
@@ -226,7 +277,7 @@ App.register({
       const c = v.c;
       return (set === 'todas' || String(v.group.id) === set) &&
         (!this.f.ver || (this.f.ver === 'comun' ? v.base : !v.base)) &&
-        (!this.f.color || c.colors.includes(this.f.color)) &&
+        (!this.f.colors.length || this.f.colors.some(x => c.colors.includes(x))) &&
         (!this.f.type || c.type === this.f.type) &&
         (this.f.cost === '' || (this.f.cost === '10' ? (c.cost ?? -1) >= 10 : c.cost === +this.f.cost)) &&
         (!words.length || words.every(w => v.qn.includes(w) || c.qt.includes(w)));
@@ -254,11 +305,12 @@ App.register({
       const pr = e ? P.value(e).v : null;
       const href = `#carta/${encodeURIComponent(`${v.num}~${v.pid}${deck ? '@' + deck.id : ''}`)}`;
       const s = deck ? stateOf(v.num) : null;
-      const cls = s && s.qty ? (String(s.pid) === String(v.pid) ? ' in' : ' also') : '';
+      const own = s ? s.of(v.pid) : 0;
+      const cls = !s ? '' : own ? ' in' : s.total ? ' also' : '';
       return `<div class="ctile${cls}" data-num="${esc(v.num)}" data-pid="${v.pid}" data-key="${esc(e ? e.key : '')}">
         <a class="cimg" href="${href}" aria-label="${esc(c.name)} ${esc(v.num)}${v.base ? '' : ' ' + esc(v.label)}">${CardUI.img(v.pid, c.name)}${v.base ? '' : `<span class="vbadge">${esc(v.label)}</span>`}</a>
         <div class="cmeta"><b>${esc(c.name)}</b><small>${CardUI.dots(c.colors)}${esc(v.num)}${v.base ? '' : ` · ${esc(v.group.abbr)}`}</small><span class="cprice${pr == null ? ' miss' : ''}">${pr == null ? 'sin precio' : money(pr)}</span></div>
-        ${deck ? `<div class="cqty"><button type="button" data-q="-1" aria-label="Sacar una"${s.qty ? '' : ' disabled'}>−</button><span class="qv">${s.qty}</span><button type="button" data-q="1" aria-label="Agregar una de esta versión">+</button></div>` : ''}
+        ${deck ? `<div class="cqty"><button type="button" data-q="-1" aria-label="Sacar una de esta versión"${own ? '' : ' disabled'}>−</button><span class="qv">${own}</span><button type="button" data-q="1" aria-label="Agregar una de esta versión">+</button></div>` : ''}
       </div>`;
     }).join('');
     $('#ci-more').hidden = total <= this.limit;
@@ -271,25 +323,16 @@ App.register({
   init(el) {
     this.el = el;
     el.addEventListener('click', e => {
-      const t = e.target;
-      const q = t.closest('[data-q]');
-      if (q) {
-        const deck = this.deck || Decks.get(el.querySelector('#cd-deck')?.value);
-        if (!deck) { App.toast('Primero creá un mazo en la pestaña Mazos'); return; }
-        const shown = this.pid ? App.Prices.best(App.Prices.byPid.get(this.pid)) : null;
-        const n = CardUI.changeQty(deck, this.num, +q.dataset.q, shown ? shown.key : null);
-        if (!this.deck) App.toast(n ? `Tenés ${n}× en “${deck.name}”` : `La sacaste de “${deck.name}”`);
-        this.render(); return;
-      }
+      const q = e.target.closest('[data-q]');
+      if (!q) return;
+      const deck = this.deck || Decks.get(el.querySelector('#cd-deck')?.value);
+      if (!deck) { App.toast('Primero creá un mazo o una lista en la pestaña Mazos'); return; }
+      const box = q.closest('[data-key]');
+      const n = CardUI.changeQty(deck, this.num, +q.dataset.q, box ? box.dataset.key : null);
+      if (!this.deck) App.toast(n ? `Tenés ${n}× en “${deck.name}”` : `La sacaste de “${deck.name}”`);
+      this.render();
     });
-    el.addEventListener('change', e => {
-      const t = e.target;
-      if (t.matches('input[type="radio"][name="cd-pick"]') && this.deck) {
-        const line = this.deck.cards.find(c => c.num === this.num);
-        if (line) { line.pick = t.value || null; Decks.update(this.deck); this.render(); }
-      }
-      if (t.id === 'cd-deck') { this.target = t.value; this.render(); }
-    });
+    el.addEventListener('change', e => { if (e.target.id === 'cd-deck') { this.target = e.target.value; this.render(); } });
     const again = () => { if (App.currentId() === 'carta') this.render(); };
     App.on('cards', again); App.on('prices', again); App.on('settings', again);
   },
@@ -312,10 +355,14 @@ App.register({
       this.el.innerHTML = `${back}<div class="card"><p class="note">${Cards.state === 'loading' || Prices.state === 'loading' ? 'Cargando…' : `No encontré la carta ${esc(num)}.`}</p></div>`;
       return;
     }
-    const line = deck && deck.cards.find(l => l.num === num);
-    const chosen = deck && line ? Prices.choose(opts, line.pick) : null;
+    // el mazo donde suman los + y −: el que estás armando, o el que elijas en la lista
+    const decks = Decks.all();
+    const target = deck || Decks.get(this.target && decks.some(d => d.id === this.target) ? this.target : (decks[0] && decks[0].id));
+    const q = CardUI.qtyIn(target, num);
     const shown = this.pid && Prices.byPid.has(this.pid) ? Prices.best(Prices.byPid.get(this.pid)) : null;
-    const bigPid = (shown && shown.pid) || (chosen && chosen.pid) || CardUI.basePid(num);
+    const firstLine = target && target.cards.find(l => l.num === num);
+    const bigPid = (shown && shown.pid) || (firstLine && CardUI.linePid(firstLine)) || CardUI.basePid(num);
+    const bigEntry = Prices.byPid.has(bigPid) ? Prices.best(Prices.byPid.get(bigPid)) : null;
     const shownLabel = shown ? Prices.variant(shown) : '';
     const facts = c ? [
       Cards.typeEs(c.type),
@@ -326,32 +373,35 @@ App.register({
       c.counter != null ? `Counter +${c.counter}` : '',
       c.attribute ? c.attribute : '',
     ].filter(Boolean) : [];
-    const qty = line ? line.qty : 0;
-    const decks = Decks.all();
-    const target = this.target && decks.some(d => d.id === this.target) ? this.target : (decks[0] && decks[0].id);
-    const tq = (() => { const d = Decks.get(target); const l = d && d.cards.find(x => x.num === num); return l ? l.qty : 0; })();
-    const stepper = n => `<div class="cqty big"><button type="button" data-q="-1" aria-label="Sacar una">−</button><span class="qv">${n}</span><button type="button" data-q="1" aria-label="Agregar una">+</button></div>`;
-    const usingOther = shown && chosen && chosen.pid !== shown.pid;
+    const stepper = (n, key, big) => `<div class="cqty${big ? ' big' : ''}" data-key="${esc(key || '')}"><button type="button" data-q="-1" aria-label="Sacar una de esta versión"${n ? '' : ' disabled'}>−</button><span class="qv">${n}</span><button type="button" data-q="1" aria-label="Agregar una de esta versión">+</button></div>`;
+    // qué versiones tenés: "3 común y 1 Paralela"
+    const mix = [...q.byPid].filter(([, n]) => n).map(([pid, n]) => {
+      const e = Prices.byPid.has(+pid) ? Prices.best(Prices.byPid.get(+pid)) : null;
+      return `${n} ${e && Prices.variant(e) ? Prices.variant(e) : 'común'}`;
+    });
+    const have = q.total ? `Tenés ${q.total}${mix.length > 1 ? `: ${mix.slice(0, -1).join(', ')} y ${mix[mix.length - 1]}` : ''}.` : 'Todavía no la sumaste.';
     const add = deck
-      ? `<div class="indeck"><span>En <b>${esc(deck.name)}</b>${usingOther ? `<small>Usás la versión ${esc(Prices.variant(chosen) || 'común')}. Con + pasás a esta.</small>` : ''}</span>${stepper(qty)}</div>`
+      ? `<div class="indeck"><span>En <b>${esc(deck.name)}</b><small>${esc(have)} El + y el − suman o sacan esta versión.</small></span>${stepper(q.of(bigPid), bigEntry && bigEntry.key, true)}</div>`
       : decks.length
-        ? `<div class="indeck"><label class="fsel"><span>Agregar a</span><select class="field" id="cd-deck">${decks.map(d => `<option value="${esc(d.id)}"${d.id === target ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>${stepper(tq)}</div>`
-        : `<p class="note">Creá un mazo en la pestaña Mazos para agregar cartas.</p>`;
+        ? `<div class="indeck"><label class="fsel"><span>Agregar a</span><select class="field" id="cd-deck">${decks.map(d => `<option value="${esc(d.id)}"${target && d.id === target.id ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select><small>${esc(have)}</small></label>${stepper(q.of(bigPid), bigEntry && bigEntry.key, true)}</div>`
+        : `<p class="note">Creá un mazo o una lista en la pestaña Mazos para agregar cartas.</p>`;
 
-    const sorted = opts.slice().sort((a, b) => (Prices.value(a).v ?? Infinity) - (Prices.value(b).v ?? Infinity));
+    // versiones: una fila por producto de TCGplayer, de la más barata a la más cara
     const sel = settings.priceType;
-    const auto = deck ? Prices.choose(opts, null) : null;
-    const prints = sorted.map(e => {
+    const seen = new Set();
+    const rows = opts.slice().sort((a, b) => (Prices.value(a).v ?? Infinity) - (Prices.value(b).v ?? Infinity)).filter(e => {
+      if (seen.has(e.pid)) return false; seen.add(e.pid); return true;
+    }).map(e0 => Prices.best(Prices.byPid.get(e0.pid)) || e0);
+    const prints = rows.map(e => {
       const col = k => `<span class="${k === sel ? 'sel' : ''}">${PRICE_LABEL[k]} <b>${money(e[k])}</b></span>`;
-      const pick = deck && line ? `<label class="usepick"><input type="radio" name="cd-pick" value="${esc(e.key)}"${line.pick === e.key ? ' checked' : ''}> Usar esta</label>` : '';
       const cur = e.pid === bigPid;
-      return `<li class="print${cur ? ' cur' : ''}">
+      return `<li class="print${cur ? ' cur' : ''}${target ? ' withq' : ''}">
         <a href="${this.link(e.pid)}" aria-label="Ver esta versión">${CardUI.img(e.pid, e.name)}</a>
         <span class="pn"><span>${esc(Prices.variant(e) || 'Común')}${cur ? ' <em>· la que estás viendo</em>' : ''}</span><small>${esc(e.group.name || e.group.abbr)}${e.rarity ? ' · ' + esc(e.rarity) : ''}${e.sub && e.sub !== 'Normal' ? ' · ' + esc(e.sub) : ''}</small></span>
-        <span class="pp">${PRICE_ORDER.map(col).join('')}<a href="${Prices.url(e)}" target="_blank" rel="noopener">Ver en TCGplayer</a>${pick}</span>
+        <span class="pp">${PRICE_ORDER.map(col).join('')}<a href="${Prices.url(e)}" target="_blank" rel="noopener">Ver en TCGplayer</a></span>
+        ${target ? stepper(q.of(e.pid), e.key) : ''}
       </li>`;
     }).join('');
-    const autoRow = deck && line ? `<label class="usepick auto"><input type="radio" name="cd-pick" value=""${!line.pick ? ' checked' : ''}> Automática: ${settings.printing === 'base' ? 'la versión común' : 'la más barata'}${auto ? ` (${esc(Prices.variant(auto) || 'Común')}, ${money(Prices.value(auto).v)})` : ''}</label>` : '';
 
     this.el.innerHTML = `${back}
       <div class="cdetail">
@@ -367,9 +417,7 @@ App.register({
       </div>
       <div class="card">
         <h2>Versiones y precios</h2>
-        <p class="hint">Tocá una imagen para ver esa versión más grande.</p>
-        ${deck && !line ? '<p class="note">Agregala al mazo para elegir qué versión usás.</p>' : ''}
-        ${autoRow}
+        <p class="hint">${target ? `Sumá cada versión por separado: por ejemplo, 3 comunes y 1 paralela${target ? ` en “${esc(target.name)}”` : ''}.` : 'Tocá una imagen para ver esa versión más grande.'}</p>
         ${opts.length ? `<ul class="prints">${prints}</ul>` : '<p class="note">TCGplayer no tiene precios para esta carta.</p>'}
       </div>`;
   },

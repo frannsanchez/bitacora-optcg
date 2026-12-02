@@ -23,7 +23,53 @@ const Decks = (() => {
     }
     return { cards: [...map.entries()].map(([num, qty]) => ({ num, qty })), bad };
   }
-  const toText = d => d.cards.map(c => `${c.qty}x${c.num}`).join('\n');
+  // Un mazo es una lista de líneas { num, qty, pick }: una por versión. La misma carta puede aparecer en
+  // varias líneas si tenés copias de distintas versiones (pick = la versión elegida, null = la automática).
+  const isList = d => !!d && d.kind === 'lista';
+  const sameLine = (a, b) => a.num === b.num && (a.pick || null) === (b.pick || null);
+  // junta las líneas repetidas y saca las vacías, sin cambiar el orden
+  function tidy(cards) {
+    const out = [];
+    for (const c of cards || []) {
+      if (!c || !(c.qty > 0)) continue;
+      const line = { num: String(c.num).toUpperCase(), qty: Math.min(99, Math.round(c.qty)), pick: c.pick || null };
+      const o = out.find(x => sameLine(x, line));
+      if (o) o.qty = Math.min(99, o.qty + line.qty); else out.push(line);
+    }
+    return out;
+  }
+  const qtyOf = (deck, num) => deck.cards.reduce((s, c) => s + (c.num === num ? c.qty : 0), 0);
+  // texto con una línea por carta (el simulador no distingue versiones). readable: una línea por versión, con nombre
+  function toText(d, readable) {
+    if (readable) {
+      return d.cards.map(c => {
+        const e = Prices.choose(Prices.options(c.num), c.pick);
+        const v = e ? Prices.variant(e) : '';
+        return `${c.qty}x ${c.num} ${Prices.cardName(c.num) || ''}${v ? ` (${v})` : ''}`.trim();
+      }).join('\n');
+    }
+    const m = new Map();
+    for (const c of d.cards) m.set(c.num, (m.get(c.num) || 0) + c.qty);
+    return [...m].map(([n, q]) => `${q}x${n}`).join('\n');
+  }
+  // aplica una lista escrita (cantidades por carta) a las líneas que ya había, sin perder qué versión
+  // tenía cada copia: si sumás copias van a la versión automática; si sacás, salen primero de esa
+  function fromText(parsed, old) {
+    const out = [];
+    for (const { num, qty } of parsed) {
+      const prev = (old || []).filter(c => c.num === num).map(c => ({ num: c.num, qty: c.qty, pick: c.pick || null }));
+      if (!prev.length) { out.push({ num, qty, pick: null }); continue; }
+      let diff = qty - prev.reduce((t, c) => t + c.qty, 0);
+      const auto = prev.find(c => !c.pick);
+      if (diff > 0) (auto || prev[0]).qty += diff;
+      for (const c of [...(auto ? [auto] : []), ...prev.filter(c => c !== auto).reverse()]) {
+        if (diff >= 0) break;
+        const t = Math.min(c.qty, -diff); c.qty -= t; diff += t;
+      }
+      out.push(...prev.filter(c => c.qty > 0));
+    }
+    return tidy(out);
+  }
 
   const SEED = [
     { name: 'Zoro Verde post-ban (lista sugerida)', list: '1xOP12-020\n4xOP12-034\n2xOP12-028\n4xOP14-023\n4xST32-001\n3xST32-005\n4xOP14-024\n3xOP13-037\n4xOP12-031\n3xST32-002\n2xOP14-033\n3xST32-003\n3xOP13-031\n2xOP17-022\n4xOP12-039\n3xOP13-040\n2xOP01-055' },
@@ -32,7 +78,10 @@ const Decks = (() => {
   // owner: usuario dueño en la nube · synced: ya se subió alguna vez · dirty: tiene cambios sin subir · ejemplo: lista de muestra
   function make(name, cards, extra) {
     const now = new Date().toISOString();
-    return { id: uid(), name: name || 'Mazo sin nombre', cards: cards.map(c => ({ num: c.num, qty: c.qty, pick: c.pick || null })), created: now, updated: now, owner: null, synced: false, dirty: true, ...(extra || {}) };
+    const kind = extra && extra.kind === 'lista' ? 'lista' : undefined;
+    const d = { id: uid(), name: name || (kind ? 'Lista sin nombre' : 'Mazo sin nombre'), cards: tidy(cards), created: now, updated: now, owner: null, synced: false, dirty: true, ...(extra || {}) };
+    if (!kind) delete d.kind;
+    return d;
   }
   let list = store.get(KEY, null);
   if (!Array.isArray(list)) { list = SEED.map(s => make(s.name, parse(s.list).cards, { ejemplo: true, dirty: false })); store.set(KEY, list); }
@@ -56,13 +105,22 @@ const Decks = (() => {
   function setAll(arr) { list = arr; save(true); }
 
   function leader(deck) {
+    if (isList(deck)) return null; // las listas no tienen líder
     if (Prices.count) { const c = deck.cards.find(x => Prices.isLeader(x.num)); if (c) return c; }
     return deck.cards[0] && deck.cards[0].qty === 1 ? deck.cards[0] : null;
   }
   function counts(deck) {
     const total = deck.cards.reduce((s, c) => s + c.qty, 0);
     const L = leader(deck);
-    return { total, main: L ? total - L.qty : total, leader: L };
+    return { total, main: L ? total - L.qty : total, leader: L, list: isList(deck) };
+  }
+  // cartas con más de 4 copias sumando todas sus versiones (en los mazos; las listas no tienen límite)
+  function over(deck) {
+    if (isList(deck)) return [];
+    const L = leader(deck);
+    const m = new Map();
+    for (const c of deck.cards) if (!L || c.num !== L.num) m.set(c.num, (m.get(c.num) || 0) + c.qty);
+    return [...m].filter(([, q]) => q > 4).map(([n]) => n);
   }
   function price(deck) {
     let total = 0, missing = 0, approx = 0;
@@ -76,14 +134,18 @@ const Decks = (() => {
     return { total: Math.round(total * 100) / 100, missing, approx, rows };
   }
 
-  return { parse, toText, make, all: () => list, get, add, update, remove, restore, replaceAll, tombs, untomb, setAll, leader, counts, price, KEY };
+  return { parse, toText, fromText, tidy, qtyOf, isList, make, all: () => list, get, add, update, remove, restore, replaceAll, tombs, untomb, setAll, leader, counts, over, price, KEY };
 })();
 
-/* ---------- lista de mazos ---------- */
+/* ---------- lista de mazos y listas ---------- */
 App.register({
   id: 'mazos', title: 'Mazos', short: 'Mazos', nav: true, tab: true, home: true, icon: App.ICONS.mazos,
-  desc: 'Cargá tus listas y mirá cuánto cuesta cada mazo completo o cada carta.',
-  status() { const n = Decks.all().length; return n ? App.plural(n, 'mazo guardado', 'mazos guardados') : 'Sin mazos todavía'; },
+  desc: 'Cargá tus mazos y tus listas de cartas para comprar o vender, y mirá cuánto cuesta cada una.',
+  status() {
+    const all = Decks.all(), l = all.filter(Decks.isList).length, m = all.length - l;
+    if (!all.length) return 'Sin mazos todavía';
+    return [m ? App.plural(m, 'mazo', 'mazos') : '', l ? App.plural(l, 'lista', 'listas') : ''].filter(Boolean).join(' y ');
+  },
   init(el) {
     this.el = el;
     const again = () => { if (App.currentId() === 'mazos') this.show(); };
@@ -95,13 +157,14 @@ App.register({
     if (typeof Cloud !== 'undefined' && Cloud.state.status === 'in') Cloud.loadGroups(); // nombres de los grupos donde compartiste
     const decks = Decks.all();
     const ready = Prices.state === 'ok';
-    const items = decks.map(d => {
+    const item = d => {
       const k = Decks.counts(d);
       const p = ready ? Decks.price(d) : null;
       const lname = k.leader ? (Prices.cardName(k.leader.num) || k.leader.num) : '';
       const lab = typeof Cloud !== 'undefined' ? Cloud.shareLabel(d) : '';
       const chips = [
-        `<span class="achip${k.main === 50 ? '' : ' warn'}">${k.main === 50 ? '50 cartas' : `${k.main} de 50`}</span>`,
+        k.list ? `<span class="achip">${plural(k.total, 'carta', 'cartas')}</span>`
+          : `<span class="achip${k.main === 50 ? '' : ' warn'}">${k.main === 50 ? '50 cartas' : `${k.main} de 50`}</span>`,
         lab && lab !== 'Privado' ? `<span class="achip on">${esc(lab)}</span>` : '',
         d.ejemplo ? '<span class="achip">Ejemplo</span>' : '',
       ].join('');
@@ -109,26 +172,30 @@ App.register({
         <span class="dimg">${CardUI.leaderImg(d)}</span>
         <span class="dinfo">
           <b>${esc(d.name)}</b>
-          ${lname ? `<small>${esc(lname)}</small>` : '<small>Sin líder</small>'}
+          <small>${k.list ? 'Lista de cartas' : lname ? esc(lname) : 'Sin líder'}</small>
           <span class="chips-row">${chips}</span>
         </span>
         ${p ? `<span class="price" title="${p.missing ? esc(`${plural(p.missing, 'carta', 'cartas')} sin precio no suman`) : ''}">${money(p.total)}</span>`
             : `<span class="price none">${Prices.state === 'loading' ? 'Calculando…' : 'Sin precio'}</span>`}
       </a>`;
-    }).join('');
+    };
+    const mazos = decks.filter(d => !Decks.isList(d)), listas = decks.filter(Decks.isList);
+    const both = mazos.length && listas.length;
+    const section = (title, arr) => (arr.length ? `${both ? `<h2 class="sec">${title}</h2>` : ''}<div class="decks">${arr.map(item).join('')}</div>` : '');
     this.el.innerHTML = `
       <div class="vhead">
         <div><h1>Mazos</h1><p>${esc(Prices.statusText())}</p></div>
-        <a class="btn primary only-desk" href="#mazo/nuevo">${ICONS.plus}Nuevo mazo</a>
+        <a class="btn primary only-desk" href="#mazo/nuevo">${ICONS.plus}Nuevo</a>
       </div>
       ${typeof Cloud !== 'undefined' ? Cloud.listNote() : ''}
       ${!ready && Prices.state !== 'loading' ? `<div class="banner tone-warn"><span>${esc(Prices.statusText())} Igual podés cargar y guardar tus listas.</span></div>` : ''}
-      ${decks.length ? `<div class="decks">${items}</div>` : `<div class="card"><p class="note">Todavía no guardaste ningún mazo. Tocá “Nuevo mazo” para elegir las cartas con imágenes o pegar la lista del simulador.</p></div>`}
-      <a class="fab" href="#mazo/nuevo">${ICONS.plus}Nuevo mazo</a>`;
+      ${decks.length ? `<div class="dsecs">${section('Mazos', mazos)}${section('Listas de cartas', listas)}</div>`
+        : `<div class="card"><p class="note">Todavía no guardaste nada. Tocá “Nuevo” para armar un mazo o una lista de cartas para comprar o vender.</p></div>`}
+      <a class="fab" href="#mazo/nuevo">${ICONS.plus}Nuevo</a>`;
   },
 });
 
-/* ---------- un mazo: precio, cartas y edición ---------- */
+/* ---------- un mazo o lista: precio, cartas y edición ---------- */
 App.register({
   id: 'mazo', title: 'Mazo', navAs: 'mazos', icon: App.ICONS.mazos,
   init(el) {
@@ -157,14 +224,18 @@ App.register({
       if (t.closest('[data-act="visual"]')) { this.goVisual(); return; }
       const wb = t.closest('[data-way]');
       if (wb) { this.keepDraft(); this.way = wb.dataset.way; this.renderEditor(); return; }
-      if (t.closest('[data-act="copy"]') && deck) { App.copy(Decks.toText(deck), 'Lista copiada'); return; }
+      const kb = t.closest('[data-kind]');
+      if (kb) { this.keepDraft(); this.kind = kb.dataset.kind; this.renderEditor(); return; }
+      if (t.closest('[data-act="image"]') && deck) { App.go('visual', this.ro ? `nube:${this.gid}:${deck.id}` : deck.id); return; }
+      if (t.closest('[data-act="copy"]') && deck) { App.copy(Decks.toText(deck, Decks.isList(deck)), 'Lista copiada'); return; }
+      const kindOf = d => (Decks.isList(d) ? { kind: 'lista' } : undefined);
       if (t.closest('[data-act="mine"]') && deck) {
-        const c = Decks.add(Decks.make(`${deck.name} (de ${deck.ownerName || 'otro jugador'})`, deck.cards));
-        App.toast('Lo copiaste a tus mazos'); App.go('mazo', c.id); return;
+        const c = Decks.add(Decks.make(`${deck.name} (de ${deck.ownerName || 'otro jugador'})`, deck.cards, kindOf(deck)));
+        App.toast(`Lo copiaste a tus ${Decks.isList(deck) ? 'listas' : 'mazos'}`); App.go('mazo', c.id); return;
       }
       if (t.closest('[data-act="dup"]') && deck) {
-        const c = Decks.make(`${deck.name} (copia)`, deck.cards);
-        Decks.add(c); App.toast('Duplicaste el mazo'); App.go('mazo', c.id); return;
+        const c = Decks.make(`${deck.name} (copia)`, deck.cards, kindOf(deck));
+        Decks.add(c); App.toast(`Duplicaste ${Decks.isList(deck) ? 'la lista' : 'el mazo'}`); App.go('mazo', c.id); return;
       }
       if (t.closest('[data-act="del"]') && deck) {
         const r = Decks.remove(deck.id);
@@ -178,6 +249,13 @@ App.register({
       if (sb) { this.sort = sb.dataset.sort; this.render(); return; }
       const vb = t.closest('[data-dview]');
       if (vb) { App.setSetting('deckView', vb.dataset.dview); return; }
+      // + y − de cada versión, en el panel que se abre debajo de una carta
+      const qb = t.closest('[data-q]');
+      if (qb && deck && !this.ro) {
+        const box = qb.closest('[data-key]'), panel = qb.closest('[data-vnum]');
+        if (box && panel) { CardUI.changeQty(deck, panel.dataset.vnum, +qb.dataset.q, box.dataset.key); this.render(); }
+        return;
+      }
       const line = t.closest('.cl-main');
       if (line) {
         const num = line.dataset.num;
@@ -194,13 +272,6 @@ App.register({
       this.tab = n.dataset.tab; this.render();
       const f = el.querySelector(`[role="tab"][data-tab="${this.tab}"]`); if (f) f.focus();
     });
-    el.addEventListener('change', e => {
-      const t = e.target;
-      if (t.matches('input[type="radio"][data-pick]') && this.deck && !this.ro) {
-        const c = this.deck.cards.find(x => x.num === t.dataset.pick);
-        if (c) { c.pick = t.value || null; Decks.update(this.deck); this.render(); }
-      }
-    });
     let ptimer = null;
     el.addEventListener('input', e => {
       if (e.target.id !== 'ed-list') return;
@@ -216,7 +287,7 @@ App.register({
     this.isNew = param === 'nuevo';
     this.deck = this.isNew ? null : Decks.get(param);
     this.editing = this.isNew;
-    this.way = 'visual'; this.draft = null; this.focusName = this.isNew;
+    this.way = 'visual'; this.kind = 'mazo'; this.draft = null; this.focusName = this.isNew;
     this.open = new Set();
     if (!this.isNew && !this.deck) {
       this.el.innerHTML = `<a class="back" href="#mazos">${App.ICONS.back}Mazos</a><div class="card"><p class="note">No encontré ese mazo. Puede que lo hayas borrado.</p></div>`;
@@ -255,29 +326,31 @@ App.register({
     const lname = k.leader ? (Prices.cardName(k.leader.num) || k.leader.num) : '';
     const cloud = typeof Cloud !== 'undefined' ? Cloud : null;
 
-    // ---- encabezado: líder, nombre y lo justo para ubicarse ----
+    // ---- encabezado: imagen, nombre y lo justo para ubicarse ----
     const lab = !ro && cloud ? cloud.shareLabel(d) : '';
     const chips = [
-      `<span class="achip${k.main === 50 ? '' : ' warn'}" title="Sin contar el líder">${k.main === 50 ? '50 cartas' : `${k.main} de 50 cartas`}</span>`,
+      k.list ? `<span class="achip">${plural(k.total, 'carta', 'cartas')}</span>`
+        : `<span class="achip${k.main === 50 ? '' : ' warn'}" title="Sin contar el líder">${k.main === 50 ? '50 cartas' : `${k.main} de 50 cartas`}</span>`,
       lab ? `<span class="achip${lab === 'Privado' ? '' : ' on'}">${esc(lab)}</span>` : '',
     ].join('');
-    const menu = ro ? '' : `
+    const menu = `
       <details class="menu">
         <summary class="icon-btn" aria-label="Más opciones" title="Más opciones">${ICONS.more}</summary>
         <div class="menu-list">
+          <button type="button" data-act="image">${ICONS.image}Lista visual</button>
           <button type="button" data-act="copy">${ICONS.copy}Copiar lista</button>
-          <button type="button" data-act="dup">${ICONS.dup}Duplicar</button>
-          <button type="button" class="danger" data-act="del">${ICONS.trash}Borrar</button>
+          ${ro ? '' : `<button type="button" data-act="dup">${ICONS.dup}Duplicar</button>
+          <button type="button" class="danger" data-act="del">${ICONS.trash}Borrar</button>`}
         </div>
       </details>`;
     const src = ready
       ? `${App.PRICE_LABEL[App.settings.priceType]} de TCGplayer al ${fdate(Prices.updated)}${p.missing ? `. No incluye ${plural(p.missing, 'carta', 'cartas')} sin precio.` : ''}`
       : Prices.statusText();
     const actions = ro
-      ? `<button type="button" class="btn primary" data-act="mine">${ICONS.dup}Copiar a mis mazos</button>
-         <button type="button" class="btn" data-act="copy">${ICONS.copy}Copiar lista</button>`
+      ? `<button type="button" class="btn primary" data-act="mine">${ICONS.dup}Copiar a mis ${k.list ? 'listas' : 'mazos'}</button>
+         <button type="button" class="btn" data-act="image">${ICONS.image}Lista visual</button>`
       : `<a class="btn primary" href="#cartas/mazo:${encodeURIComponent(d.id)}">${ICONS.plus}Agregar cartas</a>
-         <button type="button" class="btn" data-act="edit">${ICONS.edit}Editar lista</button>`;
+         <button type="button" class="btn" data-act="edit">${ICONS.edit}Editar</button>`;
     const back = ro
       ? `<a class="back" href="#grupo/${encodeURIComponent(this.gid || '')}">${ICONS.back}${esc((cloud && cloud.group(this.gid) || {}).name || 'Grupo')}</a>`
       : `<a class="back" href="#mazos">${ICONS.back}Mazos</a>`;
@@ -299,7 +372,7 @@ App.register({
             <div class="dh-text">
               <h1 class="deck-title">${esc(d.name)}</h1>
               ${ro ? `<p class="dsub">De <b>${esc(d.ownerName || 'otro jugador')}</b></p>` : ''}
-              ${lname ? `<p class="dsub">${esc(lname)}</p>` : ''}
+              <p class="dsub">${k.list ? 'Lista de cartas' : esc(lname)}</p>
               <div class="chips-row">${chips}</div>
             </div>
             ${menu}
@@ -316,7 +389,7 @@ App.register({
         </div>
       </div>`;
   },
-  // pestaña Cartas: la lista, con la versión y el precio de cada una
+  // pestaña Cartas: una fila por versión, con su precio; al tocar una carta se abren todas sus versiones
   cardsPanel(p, k, ready) {
     const { esc, money, Prices, ICONS } = App;
     const d = this.deck, ro = this.ro;
@@ -324,6 +397,7 @@ App.register({
     if (this.sort === 'caras') rows.sort((a, b) => (b.sub ?? -1) - (a.sub ?? -1));
     const grid = App.settings.deckView === 'imagenes';
     const pidOf = r => (r.chosen && r.chosen.pid) || CardUI.basePid(r.c.num);
+    const shownPanel = new Set();
     const lines = rows.map(r => {
       const c = r.c, ch = r.chosen;
       const name = ch ? (Prices.cardName(c.num) || ch.name) : (ready ? 'No está en los datos de TCGplayer' : c.num);
@@ -333,24 +407,26 @@ App.register({
         const pid = pidOf(r);
         const href = `#carta/${encodeURIComponent(`${c.num}${pid ? '~' + pid : ''}${ro ? '' : '@' + d.id}`)}`;
         return `<a class="ctile deckt" href="${href}">
-          <span class="cimg">${CardUI.img(pid, name)}<span class="qbadge">×${c.qty}</span>${isL ? '<span class="lbadge">Líder</span>' : ''}</span>
-          <span class="cmeta"><b>${esc(name)}</b><small>${esc(variant || c.num)}</small><span class="cprice${r.unit == null ? ' miss' : ''}">${r.unit == null ? 'Sin precio' : money(r.sub)}</span></span>
+          <span class="cimg">${CardUI.img(pid, name)}<span class="qbadge">×${c.qty}</span>${isL ? '<span class="lbadge">Líder</span>' : variant ? `<span class="vbadge">${esc(variant)}</span>` : ''}</span>
+          <span class="cmeta"><b>${esc(name)}</b><small>${esc(c.num)}</small><span class="cprice${r.unit == null ? ' miss' : ''}">${r.unit == null ? 'Sin precio' : money(r.sub)}</span></span>
         </a>`;
       }
-      const open = this.open.has(c.num);
+      // el panel de versiones va debajo de la primera fila de esa carta
+      const open = this.open.has(c.num) && !shownPanel.has(c.num);
+      if (open) shownPanel.add(c.num);
       return `<li class="cline">
-        <button type="button" class="cl-main" data-num="${esc(c.num)}" aria-expanded="${open}">
+        <button type="button" class="cl-main" data-num="${esc(c.num)}" aria-expanded="${this.open.has(c.num)}">
           <span class="q">${c.qty}×</span>
           ${CardUI.img(pidOf(r), '', 200, 'thumb')}
-          <span class="nm"><b>${esc(name)}${isL ? '<span class="badge">Líder</span>' : ''}</b><small>${esc(c.num)}${variant ? `<span class="vt">${esc(variant)}</span>` : ''}${c.pick ? '<span class="vt">Elegida</span>' : ''}</small></span>
+          <span class="nm"><b>${esc(name)}${isL ? '<span class="badge">Líder</span>' : ''}</b><small>${esc(c.num)}${variant ? `<span class="vt">${esc(variant)}</span>` : ''}</small></span>
           <span class="pr${r.unit == null ? ' miss' : ''}"><b>${r.unit == null ? 'Sin precio' : money(r.sub)}</b>${r.unit != null && c.qty > 1 ? `<small>${money(r.unit)} c/u</small>` : ''}${r.approx ? '<small>Aproximado</small>' : ''}</span>
         </button>
-        ${open ? this.optionsHTML(r) : ''}
+        ${open ? this.versionsPanel(c.num, k) : ''}
       </li>`;
     }).join('');
-    const over = d.cards.filter(c => c.qty > 4 && !(k.leader && c.num === k.leader.num));
-    const hint = grid ? (ro ? 'Tocá una carta para ver su ficha.' : 'Tocá una carta para cambiar las copias o la versión.')
-      : 'Tocá una carta para ver sus versiones y elegir la tuya.';
+    const over = Decks.over(d);
+    const hint = grid ? (ro ? 'Tocá una carta para ver su ficha.' : 'Tocá una carta para ver su ficha y sus versiones.')
+      : ro ? 'Tocá una carta para ver qué versiones usa.' : 'Tocá una carta para sumar o sacar copias de cada versión (por ejemplo, 3 comunes y 1 paralela).';
     return `
       <div class="ptools">
         <div class="seg" role="radiogroup" aria-label="Cómo ver las cartas">
@@ -359,9 +435,37 @@ App.register({
         </div>
         <button type="button" class="chip" data-sort="${this.sort === 'caras' ? 'lista' : 'caras'}" aria-pressed="${this.sort === 'caras'}">Más caras primero</button>
       </div>
-      ${over.length ? `<div class="banner tone-warn"><span>Más de 4 copias: ${esc(over.map(c => c.num).join(', '))}.</span></div>` : ''}
+      ${over.length ? `<div class="banner tone-warn"><span>Más de 4 copias (sumando versiones): ${esc(over.join(', '))}.</span></div>` : ''}
       <p class="note">${hint}</p>
-      ${grid ? `<div class="cgrid">${lines}</div>` : `<ul class="clist">${lines}</ul>`}`;
+      ${!d.cards.length ? `<div class="card"><p class="note">Todavía no tiene cartas.${ro ? '' : ' Tocá “Agregar cartas” para sumarlas con imágenes.'}</p></div>`
+        : grid ? `<div class="cgrid">${lines}</div>` : `<ul class="clist">${lines}</ul>`}`;
+  },
+  // todas las versiones de una carta, con cuántas copias tenés de cada una y su + y −
+  versionsPanel(num, k) {
+    const { esc, money, Prices } = App;
+    const ro = this.ro;
+    const opts = Prices.options(num);
+    if (!opts.length) return `<div class="opts"><p class="note">${Prices.state === 'ok' ? 'TCGplayer no tiene esta carta. Revisá que el número esté bien escrito.' : 'Cuando haya precios vas a ver las versiones acá.'}</p></div>`;
+    const q = CardUI.qtyIn(this.deck, num);
+    const seen = new Set();
+    const vers = opts.slice().sort((a, b) => (Prices.value(a).v ?? Infinity) - (Prices.value(b).v ?? Infinity))
+      .filter(e => (seen.has(e.pid) ? false : seen.add(e.pid)))
+      .map(e0 => Prices.best(Prices.byPid.get(e0.pid)) || e0)
+      .filter(e => !ro || q.of(e.pid));
+    const leader = k.leader && k.leader.num === num;
+    const rowsH = vers.map(e => {
+      const n = q.of(e.pid), v = Prices.value(e).v;
+      const href = `#carta/${encodeURIComponent(`${num}~${e.pid}${ro ? '' : '@' + this.deck.id}`)}`;
+      return `<div class="vrow${n ? ' on' : ''}">
+        <a class="vimg" href="${href}" aria-label="Ver la ficha de esta versión">${CardUI.img(e.pid, e.name)}</a>
+        <span class="vinfo"><b>${esc(Prices.variant(e) || 'Común')}</b><small>${esc(e.group.abbr || e.group.name)}${e.rarity ? ', ' + esc(e.rarity) : ''}</small><span class="vp${v == null ? ' miss' : ''}">${v == null ? 'Sin precio' : money(v)}</span></span>
+        ${ro ? `<span class="vq">${n}×</span>`
+          : `<div class="cqty sm" data-key="${esc(e.key)}"><button type="button" data-q="-1" aria-label="Sacar una de esta versión"${n ? '' : ' disabled'}>−</button><span class="qv">${n}</span><button type="button" data-q="1" aria-label="Agregar una de esta versión">+</button></div>`}
+      </div>`;
+    }).join('');
+    const note = ro ? '' : leader ? 'El líder es uno solo: con + cambiás su versión.'
+      : Decks.isList(this.deck) ? `Tenés ${q.total} en total.` : `Tenés ${q.total} de 4 posibles, sumando todas las versiones.`;
+    return `<div class="opts" data-vnum="${esc(num)}">${note ? `<p class="note">${note}</p>` : ''}${rowsH}</div>`;
   },
   // pestaña Precio: qué cartas pesan más y de dónde sale el número
   pricePanel(p, ready) {
@@ -369,37 +473,19 @@ App.register({
     if (!ready) return `<div class="card"><p class="note">${esc(Prices.statusText())}</p></div>`;
     const top = p.rows.filter(r => r.sub).sort((a, b) => b.sub - a.sub).slice(0, 5);
     const topSum = top.reduce((s, r) => s + r.sub, 0);
+    const vlabel = r => { const v = r.chosen ? Prices.variant(r.chosen) : ''; return v ? ` (${v})` : ''; };
     const weight = p.total > 0 && top.length ? `
       <div class="card"><h2>Lo que más pesa</h2>
-        <div class="bar-share">${top.map(r => `<div class="wrow"><span>${r.c.qty}× ${esc(Prices.cardName(r.c.num) || r.c.num)}</span><b>${money(r.sub)}</b><span class="track"><i style="width:${Math.max(2, Math.round(100 * r.sub / p.total))}%"></i></span></div>`).join('')}</div>
-        <p class="note">${top.length === 1 ? 'Esta carta es' : `Estas ${top.length} cartas son`} el ${Math.round(100 * topSum / p.total)}% del precio del mazo.</p>
+        <div class="bar-share">${top.map(r => `<div class="wrow"><span>${r.c.qty}× ${esc(Prices.cardName(r.c.num) || r.c.num)}${esc(vlabel(r))}</span><b>${money(r.sub)}</b><span class="track"><i style="width:${Math.max(2, Math.round(100 * r.sub / p.total))}%"></i></span></div>`).join('')}</div>
+        <p class="note">${top.length === 1 ? 'Esta carta es' : `Estas ${top.length} cartas son`} el ${Math.round(100 * topSum / p.total)}% del precio.</p>
       </div>` : '';
     const which = App.settings.printing === 'base' ? 'la versión común' : 'la versión más barata';
     return `${weight}
       <div class="card"><h2>De dónde sale</h2>
-        <p class="note">Es la ${esc(App.PRICE_LABEL[App.settings.priceType].toLowerCase())} de lo publicado en TCGplayer, en dólares y sin envío, con precios del ${esc(fdate(Prices.updated))}. De cada carta se toma ${which}, salvo que elijas otra en la lista. <a href="#ajustes">Cambiar en Ajustes</a></p>
+        <p class="note">Es la ${esc(App.PRICE_LABEL[App.settings.priceType].toLowerCase())} de lo publicado en TCGplayer, en dólares y sin envío, con precios del ${esc(fdate(Prices.updated))}. Cada copia cuenta con el precio de su versión; las que no elegiste usan ${which}. <a href="#ajustes">Cambiar en Ajustes</a></p>
         ${p.missing ? `<div class="banner tone-warn"><span>${plural(p.missing, 'carta no tiene', 'cartas no tienen')} precio en TCGplayer y no suman al total.</span></div>` : ''}
         ${p.approx ? `<p class="note">${plural(p.approx, 'carta usa', 'cartas usan')} otro precio porque falta la ${esc(App.PRICE_LABEL[App.settings.priceType].toLowerCase())}.</p>` : ''}
       </div>`;
-  },
-  optionsHTML(r) {
-    const { esc, money, Prices } = App;
-    const c = r.c;
-    if (!r.opts.length) return `<div class="opts"><p class="note">${Prices.state === 'ok' ? 'TCGplayer no tiene esta carta. Revisá que el número esté bien escrito.' : 'Cuando haya precios vas a ver las versiones acá.'}</p></div>`;
-    const sorted = r.opts.slice().sort((a, b) => (Prices.value(a).v ?? Infinity) - (Prices.value(b).v ?? Infinity));
-    const auto = Prices.choose(r.opts, null);
-    const name = `pick-${c.num}`;
-    const row = (val, title, sub, priceTxt, link, checked) => `
-      <label class="opt"><input type="radio" name="${esc(name)}" data-pick="${esc(c.num)}" value="${esc(val)}"${checked ? ' checked' : ''}${this.ro ? ' disabled' : ''}>
-        <span class="on"><span>${title}</span><small>${sub}</small></span>
-        <span class="op"><span>${priceTxt}</span>${link || ''}</span></label>`;
-    let h = row('', 'Automática', `${App.settings.printing === 'base' ? 'Versión común' : 'La más barata'}: ${esc(auto ? auto.name : '')}`, auto ? money(Prices.value(auto).v) : '—', '', !c.pick);
-    h += sorted.map(o => {
-      const v = Prices.value(o);
-      return row(o.key, esc(o.name), `${esc(o.group.name || o.group.abbr)}${o.rarity ? ', ' + esc(o.rarity) : ''}${o.sub && o.sub !== 'Normal' ? ', ' + esc(o.sub) : ''}`,
-        v.v == null ? 'Sin precio' : money(v.v), `<a href="${Prices.url(o)}" target="_blank" rel="noopener">Ver en TCGplayer</a>`, c.pick === o.key);
-    }).join('');
-    return `<div class="opts">${h}</div>`;
   },
   // guarda lo escrito antes de rehacer el formulario (por ejemplo, al cambiar cómo cargar las cartas)
   keepDraft() {
@@ -409,16 +495,26 @@ App.register({
   renderEditor() {
     const { esc, ICONS } = App;
     const d = this.deck;
+    const list = d ? Decks.isList(d) : this.kind === 'lista';
     const dr = this.draft || { name: d ? d.name : '', list: d ? Decks.toText(d) : '' };
+    const multi = d && d.cards.some((c, i) => c.pick || d.cards.findIndex(x => x.num === c.num) !== i);
     const listForm = `
-      <div><label class="flabel" for="ed-list">Lista</label>
-        <textarea class="field" id="ed-list" rows="${d ? 14 : 10}" spellcheck="false" autocapitalize="characters" placeholder="1xOP09-061&#10;4xOP09-069&#10;4 ST26-003 Nico Robin">${esc(dr.list)}</textarea>
-        <details class="help"><summary>Qué formatos sirven</summary><p>Una carta por línea: “4xOP12-034”, “4 OP12-034 Perona” u “OP12-034 x4”. Si una carta aparece dos veces, se suman.</p></details>
+      <div><label class="flabel" for="ed-list">Cartas</label>
+        <textarea class="field" id="ed-list" rows="${d ? 14 : 10}" spellcheck="false" autocapitalize="characters" placeholder="${list ? '3xOP09-069&#10;1 OP05-119 Luffy&#10;OP01-120 x2' : '1xOP09-061&#10;4xOP09-069&#10;4 ST26-003 Nico Robin'}">${esc(dr.list)}</textarea>
+        <details class="help"><summary>Qué formatos sirven</summary><p>Una carta por línea: “4xOP12-034”, “4 OP12-034 Perona” u “OP12-034 x4”. Si una carta aparece dos veces, se suman.${multi ? ' Las versiones que elegiste para cada copia se mantienen al guardar.' : ''}</p></details>
       </div>
       <div class="check" id="ed-check" aria-live="polite"></div>
       <div id="ed-preview"></div>`;
     const way = d ? 'lista' : this.way;
-    const choice = d ? '' : `
+    const kindChoice = d ? '' : `
+      <div class="kindpick"><span class="flabel" id="kind-lab">Qué vas a armar</span>
+        <div class="seg" role="radiogroup" aria-labelledby="kind-lab">
+          <button type="button" role="radio" data-kind="mazo" aria-checked="${!list}">${ICONS.mazos}Un mazo</button>
+          <button type="button" role="radio" data-kind="lista" aria-checked="${list}">${ICONS.list}Una lista de cartas</button>
+        </div>
+        <p class="note">${list ? 'Sin líder ni límites de copias: para comprar, vender o cambiar cartas.' : 'Un líder y 50 cartas, con hasta 4 copias de cada una.'}</p>
+      </div>`;
+    const wayChoice = d ? '' : `
       <div><span class="flabel" id="way-lab">Cómo cargás las cartas</span>
         <div class="choice" role="radiogroup" aria-labelledby="way-lab">
           <button type="button" role="radio" data-way="visual" aria-checked="${way === 'visual'}"><span class="ic">${ICONS.cartas}</span><b>Con imágenes</b><small>Las buscás en el índice y sumás las que quieras.</small></button>
@@ -432,15 +528,16 @@ App.register({
       : way === 'visual'
         ? `<button type="button" class="btn primary" data-act="visual">${ICONS.cartas}Empezar a elegir cartas</button>
            <button type="button" class="btn ghost" data-act="cancel">Cancelar</button>`
-        : `<button type="button" class="btn primary" data-act="save">Guardar mazo</button>
+        : `<button type="button" class="btn primary" data-act="save">Guardar ${list ? 'lista' : 'mazo'}</button>
            <button type="button" class="btn ghost" data-act="cancel">Cancelar</button>`;
     this.el.innerHTML = `
-      <a class="back" href="${d ? `#mazo/${encodeURIComponent(d.id)}` : '#mazos'}">${ICONS.back}${d ? 'Volver al mazo' : 'Mazos'}</a>
+      <a class="back" href="${d ? `#mazo/${encodeURIComponent(d.id)}` : '#mazos'}">${ICONS.back}${d ? (list ? 'Volver a la lista' : 'Volver al mazo') : 'Mazos'}</a>
       <div class="ed">
-        <h1>${d ? 'Editar lista' : 'Nuevo mazo'}</h1>
+        <h1>${d ? (list ? 'Editar lista' : 'Editar mazo') : (list ? 'Nueva lista' : 'Nuevo mazo')}</h1>
         <div class="card">
-          <div><label class="flabel" for="ed-name">Nombre</label><input class="field" id="ed-name" maxlength="60" value="${esc(dr.name)}" placeholder="Ej.: Luffy Morado/Negro"></div>
-          ${choice}
+          ${kindChoice}
+          <div><label class="flabel" for="ed-name">Nombre</label><input class="field" id="ed-name" maxlength="60" value="${esc(dr.name)}" placeholder="${list ? 'Ej.: Para vender en el local' : 'Ej.: Luffy Morado/Negro'}"></div>
+          ${wayChoice}
           ${way === 'lista' ? listForm : ''}
           <div class="vact">${buttons}</div>
         </div>
@@ -450,7 +547,8 @@ App.register({
     if (this.focusName) { this.focusName = false; setTimeout(() => { const n = App.$('#ed-name'); if (n) n.focus(); }, 0); }
   },
   listText() { const ta = App.$('#ed-list'); return ta ? ta.value : (this.draft ? this.draft.list : ''); },
-  // cómo queda el mazo, con las imágenes de las cartas que vas escribiendo
+  newExtra() { return this.kind === 'lista' ? { kind: 'lista' } : undefined; },
+  // cómo queda, con las imágenes de las cartas que vas escribiendo
   preview() {
     const { esc, Prices } = App;
     const box = App.$('#ed-preview'), ta = App.$('#ed-list');
@@ -460,12 +558,12 @@ App.register({
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
     if (!r.cards.length) { box.innerHTML = ''; return; }
-    const picks = new Map((this.deck ? this.deck.cards : []).map(c => [c.num, c.pick]));
-    const leader = r.cards.find(c => CardUI.isLeaderCard(c.num));
-    const cards = leader ? [leader, ...r.cards.filter(c => c !== leader)] : r.cards;
+    const list = this.deck ? Decks.isList(this.deck) : this.kind === 'lista';
+    const lines = Decks.fromText(r.cards, this.deck ? this.deck.cards : []);
+    const leader = list ? null : lines.find(c => CardUI.isLeaderCard(c.num));
+    const cards = leader ? [leader, ...lines.filter(c => c !== leader)] : lines;
     box.innerHTML = `<p class="flabel">Así queda</p><div class="cgrid mini">${cards.map(c => {
-      const e = Prices.choose(Prices.options(c.num), picks.get(c.num) || null);
-      const pid = (e && e.pid) || CardUI.basePid(c.num);
+      const pid = CardUI.linePid(c);
       const nm = Prices.cardName(c.num) || c.num;
       return `<span class="ctile" title="${esc(`${c.qty}× ${nm} (${c.num})`)}"><span class="cimg">${pid ? CardUI.img(pid, nm) : `<span class="noimg"></span><span class="nonum">${esc(c.num)}</span>`}<span class="qbadge">×${c.qty}</span>${c === leader ? '<span class="lbadge">Líder</span>' : ''}</span></span>`;
     }).join('')}</div>`;
@@ -477,12 +575,11 @@ App.register({
     const r = Decks.parse(this.listText());
     let deck = this.deck;
     if (deck) {
-      const picks = new Map(deck.cards.map(c => [c.num, c.pick]));
-      deck.cards = r.cards.map(c => ({ num: c.num, qty: c.qty, pick: picks.get(c.num) || null }));
+      deck.cards = Decks.fromText(r.cards, deck.cards);
       if (name) deck.name = name;
       Decks.update(deck);
     } else {
-      deck = Decks.add(Decks.make(name, r.cards));
+      deck = Decks.add(Decks.make(name, r.cards, this.newExtra()));
     }
     this.editing = false; this.draft = null;
     App.go('cartas', `mazo:${deck.id}`);
@@ -504,19 +601,211 @@ App.register({
     const n = App.$('#ed-name');
     const name = (n ? n.value : '').trim();
     const r = Decks.parse(this.listText());
-    if (!r.cards.length) { App.toast('La lista está vacía: pegá al menos una carta'); return; }
+    if (!r.cards.length) { App.toast('No hay cartas: pegá al menos una'); return; }
     this.draft = null;
     if (this.deck) {
-      const picks = new Map(this.deck.cards.map(c => [c.num, c.pick]));
-      this.deck.cards = r.cards.map(c => ({ num: c.num, qty: c.qty, pick: picks.get(c.num) || null }));
+      this.deck.cards = Decks.fromText(r.cards, this.deck.cards);
       if (name) this.deck.name = name;
       Decks.update(this.deck);
       this.editing = false; this.render();
       App.toast('Guardaste los cambios');
     } else {
-      const d = Decks.add(Decks.make(name, r.cards));
-      App.toast('Guardaste el mazo');
+      const d = Decks.add(Decks.make(name, r.cards, this.newExtra()));
+      App.toast(`Guardaste ${this.kind === 'lista' ? 'la lista' : 'el mazo'}`);
       App.go('mazo', d.id);
     }
+  },
+});
+
+/* ---------- lista visual: una imagen con el arte de cada carta y sus cantidades, para descargar o compartir ---------- */
+App.register({
+  id: 'visual', title: 'Lista visual', navAs: 'mazos', icon: App.ICONS.image,
+  init(el) {
+    this.el = el; this.seq = 0;
+    this.opts = { prices: true, order: '', ...App.store.get('bitacora-visual-v1', {}) };
+    const keep = () => App.store.set('bitacora-visual-v1', { prices: this.opts.prices, order: this.opts.order });
+    el.addEventListener('click', e => {
+      const o = e.target.closest('[data-vorder]');
+      if (o) { this.opts.order = o.dataset.vorder; keep(); this.paintControls(); this.draw(); return; }
+      if (e.target.closest('[data-act="vdown"]')) { this.download(); return; }
+      if (e.target.closest('[data-act="vshare"]')) { this.share(); return; }
+    });
+    el.addEventListener('change', e => {
+      if (e.target.id === 'v-prices') { this.opts.prices = e.target.checked; keep(); this.draw(); }
+    });
+    const again = () => { if (App.currentId() === 'visual' && this.deck) this.draw(); };
+    App.on('prices', again); App.on('cards', again); App.on('settings', again);
+  },
+  show(param) {
+    App.Cards.load();
+    this.param = param = String(param || '');
+    this.ro = param.startsWith('nube:');
+    const backTo = `#mazo/${encodeURIComponent(param)}`;
+    const fail = t => { this.deck = null; this.el.innerHTML = `<a class="back" href="${this.ro ? '#grupo' : '#mazos'}">${App.ICONS.back}Volver</a><div class="card"><p class="note">${t}</p></div>`; };
+    if (this.ro) {
+      const [gid, id] = param.slice(5).split(':');
+      const cloud = typeof Cloud !== 'undefined' ? Cloud : null;
+      this.deck = cloud ? cloud.groupDeck(gid, id) : null;
+      if (!this.deck) {
+        if (!cloud || cloud.state.status !== 'in') return fail('Entrá con tu usuario para ver los mazos de tus grupos.');
+        fail('Cargando el mazo…');
+        cloud.loadGroups().then(() => { if (App.currentId() === 'visual' && this.param === param) { this.deck = cloud.groupDeck(gid, id); if (this.deck) this.shell(backTo); else fail('No encontré ese mazo.'); } });
+        return;
+      }
+    } else {
+      this.deck = Decks.get(param);
+      if (!this.deck) return fail('No encontré ese mazo. Puede que lo hayas borrado.');
+    }
+    this.shell(backTo);
+  },
+  shell(backTo) {
+    const { esc, ICONS } = App;
+    const d = this.deck;
+    this.el.innerHTML = `
+      <a class="back" href="${backTo}">${ICONS.back}${esc(d.name)}</a>
+      <div class="vhead"><div><h1>Lista visual</h1><p>Una imagen con el arte de cada carta y cuántas copias hay, lista para mandar por WhatsApp o subir a un grupo.</p></div></div>
+      <div class="card vctl">
+        <label class="switch"><span>Mostrar precios</span><input type="checkbox" id="v-prices"${this.opts.prices ? ' checked' : ''}><span class="track"></span></label>
+        <div class="seg" role="radiogroup" aria-label="Orden de las cartas" id="v-order"></div>
+      </div>
+      <div class="vprev" id="v-out" aria-live="polite"><p class="note">Armando la imagen…</p></div>
+      <div class="vact">
+        <button type="button" class="btn primary" data-act="vdown" disabled>${ICONS.download}Descargar imagen</button>
+        <button type="button" class="btn" data-act="vshare" hidden>${ICONS.share}Compartir</button>
+      </div>`;
+    this.paintControls();
+    this.draw();
+  },
+  order() { return this.opts.order || (Decks.isList(this.deck) ? 'precio' : 'tipo'); },
+  paintControls() {
+    const box = this.el.querySelector('#v-order'); if (!box) return;
+    const o = this.order();
+    box.innerHTML = [['tipo', 'Por tipo y costo'], ['precio', 'Más caras primero']].map(([v, t]) => `<button type="button" role="radio" data-vorder="${v}" aria-checked="${o === v}">${t}</button>`).join('');
+  },
+  // las cartas en el orden elegido: por tipo (líder, personajes, eventos, escenarios) y costo, o por precio
+  items() {
+    const { Prices, Cards } = App;
+    const d = this.deck, L = Decks.leader(d);
+    const TYPE = { Leader: 0, Character: 1, Event: 2, Stage: 3 };
+    const out = d.cards.map(c => {
+      const e = CardUI.lineEntry(c), card = Cards.get(c.num);
+      return { c, pid: CardUI.linePid(c), unit: e ? Prices.value(e).v : null, name: Prices.cardName(c.num) || c.num, leader: !!(L && L.num === c.num),
+        type: card ? (TYPE[card.type] ?? 4) : 4, cost: card && card.cost != null ? card.cost : 99 };
+    });
+    if (this.order() === 'precio') out.sort((a, b) => b.leader - a.leader || (b.unit ?? -1) - (a.unit ?? -1) || a.c.num.localeCompare(b.c.num));
+    else out.sort((a, b) => b.leader - a.leader || a.type - b.type || a.cost - b.cost || a.c.num.localeCompare(b.c.num));
+    return out;
+  },
+  async draw() {
+    const out = this.el.querySelector('#v-out'); if (!out || !this.deck) return;
+    const seq = ++this.seq;
+    const { Prices, money, plural, fdate } = App;
+    const d = this.deck, k = Decks.counts(d), items = this.items();
+    const btn = this.el.querySelector('[data-act="vdown"]'), sbtn = this.el.querySelector('[data-act="vshare"]');
+    btn.disabled = true;
+    if (!items.length) { out.innerHTML = '<p class="note">Todavía no tiene cartas.</p>'; return; }
+    out.innerHTML = '<p class="note">Armando la imagen…</p>';
+    const showP = this.opts.prices && Prices.state === 'ok';
+    const n = items.length;
+    const cols = n <= 10 ? 5 : n <= 24 ? 6 : n <= 48 ? 8 : 10;
+    const tw = n > 100 ? 150 : 200, th = Math.round(tw * 279 / 200), gap = 16, pad = 48;
+    const lineH = showP ? 40 : 0;
+    const W = pad * 2 + cols * tw + (cols - 1) * gap;
+    const rows = Math.ceil(n / cols);
+    const headH = 170, footH = 72;
+    const H = headH + rows * (th + lineH) + (rows - 1) * gap + footH + pad;
+    // fuente e imágenes (con permiso del CDN para dibujarlas; el ?c=1 evita usar copias guardadas sin ese permiso)
+    try { await Promise.race([Promise.all(['800 48px Manrope', '700 26px Manrope', '600 22px Manrope'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* sigue con la letra del sistema */ }
+    const load = pid => new Promise(res => {
+      if (!pid) return res(null);
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async';
+      const t = setTimeout(() => res(null), 15000);
+      im.onload = () => { clearTimeout(t); res(im); }; im.onerror = () => { clearTimeout(t); res(null); };
+      im.src = `${App.imgUrl(pid, 400)}?c=1`;
+    });
+    const imgs = await Promise.all(items.map(it => load(it.pid)));
+    if (seq !== this.seq) return;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const x = cv.getContext('2d');
+    const F = (w, s) => `${w} ${s}px Manrope, system-ui, sans-serif`;
+    const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
+    const fit = (text, max) => {
+      const s0 = String(text); if (x.measureText(s0).width <= max) return s0;
+      let t = s0; while (t.length > 1 && x.measureText(`${t}…`).width > max) t = t.slice(0, -1);
+      return `${t.trimEnd()}…`;
+    };
+    x.fillStyle = '#091432'; x.fillRect(0, 0, W, H);
+    // encabezado: nombre, cantidad y precio total
+    const p = Decks.price(d);
+    x.textBaseline = 'alphabetic';
+    x.fillStyle = '#F3DE9B'; x.font = F(800, 44);
+    const priceW = showP ? x.measureText(money(p.total)).width + 24 : 0;
+    x.fillStyle = '#EEF2FB'; x.font = F(800, 48);
+    x.fillText(fit(d.name, W - pad * 2 - priceW), pad, pad + 48);
+    x.fillStyle = '#AFBCDD'; x.font = F(600, 24);
+    const sub = [k.list ? plural(k.total, 'carta', 'cartas') : `${k.main} cartas${k.leader ? ' y líder' : ''}`, this.ro && d.ownerName ? `de ${d.ownerName}` : ''].filter(Boolean).join(', ');
+    x.fillText(sub, pad, pad + 92);
+    if (showP) {
+      x.textAlign = 'right';
+      x.fillStyle = '#F3DE9B'; x.font = F(800, 44); x.fillText(money(p.total), W - pad, pad + 48);
+      x.fillStyle = '#AFBCDD'; x.font = F(600, 20);
+      x.fillText(`${App.PRICE_LABEL[App.settings.priceType]} de TCGplayer al ${fdate(Prices.updated)}`, W - pad, pad + 88);
+      x.textAlign = 'left';
+    }
+    // cartas
+    let failed = 0;
+    items.forEach((it, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const X = pad + col * (tw + gap), Y = headH + row * (th + lineH + gap);
+      x.save(); rr(X, Y, tw, th, 12); x.clip();
+      if (imgs[i]) x.drawImage(imgs[i], X, Y, tw, th);
+      else {
+        failed++;
+        x.fillStyle = '#162858'; x.fillRect(X, Y, tw, th);
+        x.fillStyle = '#AFBCDD'; x.font = F(700, 20); x.textAlign = 'center';
+        x.fillText(it.c.num, X + tw / 2, Y + th / 2 - 6);
+        x.font = F(600, 16); x.fillText(fit(it.name, tw - 20), X + tw / 2, Y + th / 2 + 20);
+        x.textAlign = 'left';
+      }
+      x.restore();
+      // cantidad
+      const qt = `×${it.c.qty}`;
+      x.font = F(800, 28);
+      const qw = x.measureText(qt).width + 22;
+      rr(X + tw - qw - 8, Y + th - 50, qw, 42, 10); x.fillStyle = 'rgba(9,20,50,.92)'; x.fill();
+      x.fillStyle = '#F3DE9B'; x.fillText(qt, X + tw - qw + 3, Y + th - 19);
+      if (it.leader) {
+        x.font = F(800, 16); const lw = x.measureText('Líder').width + 16;
+        rr(X + 8, Y + 8, lw, 28, 8); x.fillStyle = '#D8B24A'; x.fill();
+        x.fillStyle = '#091432'; x.fillText('Líder', X + 16, Y + 28);
+      }
+      if (showP) {
+        x.font = F(700, 22); x.fillStyle = it.unit == null ? '#F2C063' : '#EEF2FB';
+        x.fillText(it.unit == null ? 'Sin precio' : money(it.unit), X + 2, Y + th + 30);
+      }
+    });
+    // pie
+    x.fillStyle = '#7E8DB3'; x.font = F(600, 18);
+    x.fillText('Bitácora OPTCG', pad, H - pad + 4);
+    x.textAlign = 'right';
+    x.fillText(`${location.host}${location.pathname.replace(/\/$/, '')}`, W - pad, H - pad + 4);
+    x.textAlign = 'left';
+    let blob = null;
+    try { blob = await new Promise((res, rej) => { try { cv.toBlob(b => (b ? res(b) : rej(new Error('vacía'))), 'image/png'); } catch (e) { rej(e); } }); } catch (e) { blob = null; }
+    if (seq !== this.seq) return;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.blob = blob; this.url = blob ? URL.createObjectURL(blob) : null;
+    if (!blob) { out.innerHTML = '<div class="banner tone-warn"><span>No pude armar la imagen en este navegador. Podés usar la vista “Imágenes” del mazo y sacar una captura de pantalla.</span></div>'; return; }
+    out.innerHTML = `<a href="${this.url}" target="_blank" rel="noopener" aria-label="Ver la imagen en grande"><img src="${this.url}" alt="Lista visual de ${App.esc(d.name)}" width="${W}" height="${H}"></a>${failed ? `<p class="note">${plural(failed, 'imagen no cargó', 'imágenes no cargaron')}: van con el número de la carta. Probá de nuevo en un rato.</p>` : ''}`;
+    btn.disabled = false;
+    const file = this.file();
+    sbtn.hidden = !(navigator.canShare && file && navigator.canShare({ files: [file] }));
+  },
+  fileName() { return `${String(this.deck.name || 'mazo').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'mazo'}.png`; },
+  file() { try { return this.blob ? new File([this.blob], this.fileName(), { type: 'image/png' }) : null; } catch (e) { return null; } },
+  download() { if (this.blob) App.download(this.fileName(), this.blob, 'image/png'); },
+  async share() {
+    const f = this.file(); if (!f) return;
+    try { await navigator.share({ files: [f], title: this.deck.name }); } catch (e) { if (e.name !== 'AbortError') App.toast('No pude compartirla: descargala y mandala desde tus archivos'); }
   },
 });

@@ -293,12 +293,13 @@ const Cloud = (() => {
     const now = iso();
     return {
       owner: me.uid, ownerName: me.username, name: String(d.name || 'Mazo sin nombre').slice(0, 80),
-      cards: d.cards.slice(0, 80).map(c => ({ num: c.num, qty: c.qty, pick: c.pick || null })),
+      ...(Decks.isList(d) ? { kind: 'lista' } : {}),
+      cards: d.cards.slice(0, 200).map(c => ({ num: c.num, qty: c.qty, pick: c.pick || null })),
       created: d.created || d.updated || now, updated: d.updated || now, groups: (d.groups || []).slice(0, 30),
     };
   };
   const toShared = d => { const r = toRemote(d); delete r.groups; return r; };
-  const fromRemote = r => ({ id: r.id, name: r.name, cards: (r.cards || []).map(c => ({ num: c.num, qty: c.qty, pick: c.pick || null })), created: r.created, updated: r.updated, owner: r.owner, groups: Array.isArray(r.groups) ? r.groups : [], synced: true, dirty: false });
+  const fromRemote = r => ({ id: r.id, name: r.name, ...(r.kind === 'lista' ? { kind: 'lista' } : {}), cards: Decks.tidy((r.cards || []).map(c => ({ num: c.num, qty: c.qty, pick: c.pick || null }))), created: r.created, updated: r.updated, owner: r.owner, groups: Array.isArray(r.groups) ? r.groups : [], synced: true, dirty: false });
 
   async function push(d) {
     const { F, db } = fb;
@@ -917,7 +918,7 @@ App.register({
         <span class="dinfo">
           <small class="owner">${esc(d.ownerName)}${mine ? ' (vos)' : ''}</small>
           <b>${esc(d.name)}</b>
-          <small>${ln ? `Líder: ${esc(ln)} · ` : ''}${plural(k.main, 'carta', 'cartas')}${k.leader ? ' + líder' : ''}</small>
+          <small>${k.list ? `Lista de ${plural(k.total, 'carta', 'cartas')}` : `${ln ? `Líder: ${esc(ln)} · ` : ''}${plural(k.main, 'carta', 'cartas')}${k.leader ? ' + líder' : ''}`}</small>
           ${Stars.line(sc.get(d.id))}
           ${ready ? `<span class="price">${money(price.get(d.id))}</span>` : `<span class="price none">${esc(Prices.state === 'loading' ? 'Calculando…' : 'Sin precios todavía')}</span>`}
         </span>

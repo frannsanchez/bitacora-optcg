@@ -30,7 +30,8 @@ service cloud.firestore {
     function mazoOk(d) {
       return d.owner == request.auth.uid
         && d.name is string && d.name.size() <= 80
-        && d.cards is list && d.cards.size() <= 80;
+        && d.cards is list && d.cards.size() <= 200
+        && d.get('kind', 'mazo') in ['mazo', 'lista'];
     }
     function listaGruposOk(d) { return d.get('groups', []) is list && d.get('groups', []).size() <= 30; }
 
@@ -118,9 +119,9 @@ service cloud.firestore {
       match /decks/{deckId} {
         allow read: if miembroDe(gid);
         allow create: if miembroDe(gid) && mazoOk(request.resource.data)
-          && request.resource.data.keys().hasOnly(['owner', 'ownerName', 'name', 'cards', 'created', 'updated']);
+          && request.resource.data.keys().hasOnly(['owner', 'ownerName', 'name', 'kind', 'cards', 'created', 'updated']);
         allow update: if miembroDe(gid) && resource.data.owner == request.auth.uid && mazoOk(request.resource.data)
-          && request.resource.data.keys().hasOnly(['owner', 'ownerName', 'name', 'cards', 'created', 'updated']);
+          && request.resource.data.keys().hasOnly(['owner', 'ownerName', 'name', 'kind', 'cards', 'created', 'updated']);
         allow delete: if logueado() && resource.data.owner == request.auth.uid;
       }
 
