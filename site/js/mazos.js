@@ -344,7 +344,7 @@ App.register({
         </div>
       </details>`;
     const src = ready
-      ? `${App.PRICE_LABEL[App.settings.priceType]} de TCGplayer al ${fdate(Prices.updated)}${p.missing ? `. No incluye ${plural(p.missing, 'carta', 'cartas')} sin precio.` : ''}`
+      ? `${App.PRICE_LABEL[App.settings.priceType]} de TCGplayer al ${fdate(Prices.updated)}${App.inPesos() ? `, ${App.Fx.note()}` : ''}${p.missing ? `. No incluye ${plural(p.missing, 'carta', 'cartas')} sin precio.` : ''}`
       : Prices.statusText();
     const actions = ro
       ? `<button type="button" class="btn primary" data-act="mine">${ICONS.dup}Copiar a mis ${k.list ? 'listas' : 'mazos'}</button>
@@ -482,7 +482,8 @@ App.register({
     const which = App.settings.printing === 'base' ? 'la versión común' : 'la versión más barata';
     return `${weight}
       <div class="card"><h2>De dónde sale</h2>
-        <p class="note">Es la ${esc(App.PRICE_LABEL[App.settings.priceType].toLowerCase())} de lo publicado en TCGplayer, en dólares y sin envío, con precios del ${esc(fdate(Prices.updated))}. Cada copia cuenta con el precio de su versión; las que no elegiste usan ${which}. <a href="#ajustes">Cambiar en Ajustes</a></p>
+        <p class="note">Es la ${esc(App.PRICE_LABEL[App.settings.priceType].toLowerCase())} de lo publicado en TCGplayer, en dólares y sin envío, con precios del ${esc(fdate(Prices.updated))}${App.inPesos() ? `, pasada a pesos con el ${esc(App.Fx.name())} a ${esc(App.ars(App.Fx.rate()))} (venta)` : ''}. Cada copia cuenta con el precio de su versión; las que no elegiste usan ${which}.</p>
+        <p class="note"><a href="#ajustes">Cambiar qué precio y qué versión se usan</a> o <a href="#cuenta">ver en ${App.settings.currency === 'ars' ? 'dólares' : 'pesos'}</a>.</p>
         ${p.missing ? `<div class="banner tone-warn"><span>${plural(p.missing, 'carta no tiene', 'cartas no tienen')} precio en TCGplayer y no suman al total.</span></div>` : ''}
         ${p.approx ? `<p class="note">${plural(p.approx, 'carta usa', 'cartas usan')} otro precio porque falta la ${esc(App.PRICE_LABEL[App.settings.priceType].toLowerCase())}.</p>` : ''}
       </div>`;
@@ -712,7 +713,8 @@ App.register({
     const lineH = showP ? 40 : 0;
     const W = pad * 2 + cols * tw + (cols - 1) * gap;
     const rows = Math.ceil(n / cols);
-    const headH = 170, footH = 72;
+    const pesos = showP && App.inPesos();
+    const headH = pesos ? 196 : 170, footH = 72;
     const H = headH + rows * (th + lineH) + (rows - 1) * gap + footH + pad;
     // fuente e imágenes (con permiso del CDN para dibujarlas; el ?c=1 evita usar copias guardadas sin ese permiso)
     try { await Promise.race([Promise.all(['800 48px Manrope', '700 26px Manrope', '600 22px Manrope'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* sigue con la letra del sistema */ }
@@ -750,6 +752,7 @@ App.register({
       x.fillStyle = '#F3DE9B'; x.font = F(800, 44); x.fillText(money(p.total), W - pad, pad + 48);
       x.fillStyle = '#AFBCDD'; x.font = F(600, 20);
       x.fillText(`${App.PRICE_LABEL[App.settings.priceType]} de TCGplayer al ${fdate(Prices.updated)}`, W - pad, pad + 88);
+      if (pesos) x.fillText(`En pesos, ${App.Fx.name()} a ${App.ars(App.Fx.rate())}`, W - pad, pad + 116);
       x.textAlign = 'left';
     }
     // cartas

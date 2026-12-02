@@ -59,7 +59,7 @@ App.register({
       <div class="card">
         <h2>Datos de precios</h2>
         <p class="note">${esc(status)}</p>
-        <p class="note">Los precios son de TCGplayer en dólares, sin envío, y llegan a través de TCGCSV. Se actualizan solos una vez por día.</p>
+        <p class="note">Los precios son de TCGplayer en dólares, sin envío, y llegan a través de TCGCSV. Se actualizan solos una vez por día. ${App.inPesos() ? `Los estás viendo ${esc(App.Fx.note())}.` : ''} <a href="#cuenta">Ver en pesos o en dólares</a></p>
         <div class="vact"><button type="button" class="btn" id="aj-reload">Buscar precios nuevos</button></div>
       </div>
       <div class="card">

@@ -55,6 +55,12 @@ Para cuando no sabés si atacar con todo o esperar un turno.
 - **Te dice qué cambiaría el resultado,** por ejemplo un DON!! más o sacar un blocker.
 - Si no vas por el letal, te dice a qué personaje del rival conviene pegarle (el que más te amenaza, el que le da cartas o DON!!, el blocker).
 
+### Precios en dólares o en pesos
+
+- En **Cuenta** elegís si ver los precios en dólares (como en TCGplayer) o en pesos.
+- Para pasarlos a pesos elegís qué dólar usar: el **blue** o el **oficial del Banco Nación**. Ahí mismo ves cuánto vale y cuándo se actualizó.
+- La cotización se actualiza sola mientras usás la app. Cada precio en pesos aclara con qué dólar se calculó.
+
 ### Ajustes
 
 - **Qué precio usar:** la mediana de TCGplayer (la que viene elegida), el Market (lo que se viene pagando) o el Low (la publicación más barata).
@@ -70,7 +76,7 @@ Para cuando no sabés si atacar con todo o esperar un turno.
 
 ### De dónde salen los precios
 
-Son los de **TCGplayer**, en dólares y sin envío. Se actualizan solos todas las noches. La app es de fans y no tiene relación con Bandai ni con TCGplayer.
+Son los de **TCGplayer**, en dólares y sin envío. Se actualizan solos todas las noches. La cotización del dólar sale de [DolarApi](https://dolarapi.com), con los datos de Ámbito. La app es de fans y no tiene relación con Bandai ni con TCGplayer.
 
 ---
 
@@ -117,6 +123,8 @@ CLAUDE.md                notas detalladas para hacer cambios
 
 - La tarea `.github/workflows/publicar.yml` corre en cada push a `main`, todos los días a las 03:23 UTC (00:23 en Argentina) y a mano desde **Actions → Publicar app y precios → Run workflow**.
 - `scripts/sync.mjs` baja de [TCGCSV](https://tcgcsv.com) (espejo diario de TCGplayer, categoría One Piece) los precios Market, Low y Mid de cada producto, las ediciones con su fecha y la ficha de cada carta. Mid es la "Listed Median" de TCGplayer.
+- `sync.mjs` también guarda en `prices.json` (`fx`) la cotización del dólar blue y del Banco Nación, como respaldo para cuando la app no puede consultar DolarApi.
+- **Moneda:** `App.money()` recibe dólares y muestra US$ o pesos según lo elegido en Cuenta (`settings.currency` y `settings.fxType`). `App.Fx` pide la cotización de venta a `https://dolarapi.com/v1/ambito/dolares`, la guarda en el dispositivo y la renueva cada media hora.
 - La versión "común" de cada número es la que elige `sync.mjs`. Los nombres de TCGplayer son irregulares, así que para reconocer las versiones se usan `Prices.isBase` y `Prices.variant`.
 - **Si los precios dejan de actualizarse:** GitHub pausa las tareas programadas después de 60 días sin cambios en el repositorio y avisa por mail. Se reactiva en **Actions**, eligiendo la tarea y tocando **Enable workflow**.
 

@@ -685,6 +685,17 @@ body[data-view="letal"] { padding-bottom: calc(var(--tab-h) + 100px + env(safe-a
 .gshare small { color: var(--muted); font-size: 13px; }
 .gshare:has(input:checked) { background: var(--sec-cont); }
 
+/* ---------- moneda ---------- */
+.fxcard { display: grid; gap: 12px; }
+.fxcard h2, .fxcard .note { margin: 0; }
+.fxcard .seg { justify-self: start; }
+.fxcard .seg button { padding: 6px 12px; }
+.fxo { margin-left: 8px; font-variant-numeric: tabular-nums; opacity: .8; font-weight: 700; }
+.fxnow { display: grid; gap: 2px; padding: 14px 18px; border-radius: var(--r-md); background: var(--accent-cont); }
+.fxv { font-weight: 800; font-size: 28px; line-height: 1.15; letter-spacing: -0.02em; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+.fxs { color: #D9CDA2; font-size: 14px; }
+.fxcard .fhint { margin: 0; }
+
 /* ---------- mail de recuperación ---------- */
 .mailcard { display: grid; gap: 12px; }
 .mailcard h2 { margin: 0; }

@@ -5,8 +5,12 @@ const App = (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-  const money = v => (v == null ? '—' : usd.format(v));
+  // precios: en dólares, o en pesos con la cotización elegida en Cuenta (si todavía no hay cotización, siguen en dólares)
+  const fUSD = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'USD' });
+  const fARS = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 0, maximumFractionDigits: 0 });
+  const ars = v => fARS.format(v);
+  const inPesos = () => settings.currency === 'ars' && !!Fx.rate();
+  const money = v => (v == null ? '—' : inPesos() ? fARS.format(v * Fx.rate()) : fUSD.format(v));
   const fdate = iso => { try { return new Date(iso).toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric' }); } catch (e) { return String(iso); } };
   const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 
@@ -22,7 +26,7 @@ const App = (() => {
 
   // ---- ajustes ----
   const SKEY = 'bitacora-ajustes-v1';
-  const settings = Object.assign({ priceType: 'mid', printing: 'barata', deckView: 'lista' }, store.get(SKEY, {}));
+  const settings = Object.assign({ priceType: 'mid', printing: 'barata', deckView: 'lista', currency: 'usd', fxType: 'blue' }, store.get(SKEY, {}));
   // v2: el precio por defecto pasó a ser la mediana (Listed Median) de TCGplayer
   if (!(settings.v >= 2)) { settings.priceType = 'mid'; settings.v = 2; store.set(SKEY, settings); }
   function setSetting(k, v) { settings[k] = v; store.set(SKEY, settings); emit('settings', settings); }
@@ -162,6 +166,7 @@ const App = (() => {
         this.all.push(e);
       }
       this.count = this.all.length; this.updated = j.updated; this.source = j.source || {};
+      Fx.fromPrices(j.fx);
     },
     // precio según el ajuste elegido; si falta, usa el siguiente disponible
     value(e) {
@@ -236,12 +241,56 @@ const App = (() => {
     url(e) { return `https://www.tcgplayer.com/product/${e.pid}`; },
     img(e, size = 200) { return imgUrl(e.pid, size); },
     statusText() {
-      if (this.state === 'ok') return `Precios de TCGplayer (${PRICE_LABEL[settings.priceType].toLowerCase()}) del ${fdate(this.updated)}`;
+      if (this.state === 'ok') return `Precios de TCGplayer (${PRICE_LABEL[settings.priceType].toLowerCase()}) del ${fdate(this.updated)}${inPesos() ? `, ${Fx.note()}` : ''}`;
       if (this.state === 'loading') return 'Cargando precios…';
       if (this.state === 'missing') return 'Todavía no hay precios: corré la tarea “Publicar app y precios” en GitHub.';
       if (this.state === 'error') return 'No pude cargar los precios. Revisá tu conexión.';
       return '';
     },
+  };
+
+  // ---- cotización del dólar para ver los precios en pesos: DolarApi (datos de Ámbito), valor de venta ----
+  // blue = dólar blue; bna = dólar oficial del Banco Nación. Se guarda en el dispositivo y se renueva cada media hora;
+  // si no hay conexión, sirve la última guardada o la que trae prices.json (la baja la tarea diaria).
+  const FXKEY = 'bitacora-dolar-v1';
+  const FX_NAME = { blue: 'dólar blue', bna: 'dólar oficial del Banco Nación' };
+  const fxSaved = store.get(FXKEY, {});
+  const Fx = {
+    state: 'idle', error: null, rates: fxSaved.rates || {}, at: fxSaved.at || 0, _p: null,
+    load(force) {
+      if (this._p) return this._p;
+      if (!force && Date.now() - this.at < 30 * 60e3 && (this.rates.blue || this.rates.bna)) return Promise.resolve(this);
+      this.state = 'loading'; emit('fx', this);
+      this._p = fetch('https://dolarapi.com/v1/ambito/dolares', { cache: 'no-store' })
+        .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+        .then(list => {
+          const got = {};
+          for (const x of Array.isArray(list) ? list : []) {
+            if ((x.casa === 'blue' || x.casa === 'bna') && x.venta > 0) got[x.casa] = { compra: x.compra, venta: x.venta, fecha: x.fechaActualizacion };
+          }
+          if (!got.blue && !got.bna) throw new Error('la respuesta no trae la cotización');
+          this.rates = { ...this.rates, ...got }; this.at = Date.now(); this.error = null;
+          store.set(FXKEY, { rates: this.rates, at: this.at });
+        })
+        .catch(e => { this.error = String(e.message || e); })
+        .then(() => {
+          this.state = this.rate() ? 'ok' : 'error'; this._p = null;
+          emit('fx', this);
+          if (settings.currency === 'ars') emit('settings', settings); // que se vuelvan a dibujar los precios
+          return this;
+        });
+      return this._p;
+    },
+    // respaldo: la cotización que guardó la tarea diaria junto con los precios (solo si es más nueva que la que había)
+    fromPrices(fx) {
+      if (!fx) return;
+      for (const k of ['blue', 'bna']) if (fx[k] && fx[k].venta > 0 && String(fx[k].fecha || '') > String((this.rates[k] || {}).fecha || '')) this.rates[k] = fx[k];
+    },
+    cur(type) { return this.rates[type || settings.fxType] || null; },
+    rate(type) { const c = this.cur(type); return c && c.venta > 0 ? c.venta : null; },
+    name(type) { return FX_NAME[type || settings.fxType] || FX_NAME.blue; },
+    // "en pesos con el dólar blue a $ 1.670" (o '' si se ven en dólares)
+    note() { return inPesos() ? `en pesos con el ${this.name()} a ${ars(this.rate())}` : ''; },
   };
 
   // imagen de la carta en el CDN de TCGplayer (200 o 400 de ancho)
@@ -296,6 +345,9 @@ const App = (() => {
     window.addEventListener('hashchange', () => { closeMenus(); route(); });
     route();
     Prices.load();
+    // con los precios en pesos, la cotización se renueva al abrir la app y cada vez que volvés a ella
+    if (settings.currency === 'ars') Fx.load();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && settings.currency === 'ars') Fx.load(); });
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       // Si llega una versión nueva, la app se recarga sola; si estás escribiendo algo, te avisa y esperás vos.
       // En el celular la app suele quedar abierta de fondo: por eso buscamos versión nueva cada vez que volvés a ella.
@@ -318,9 +370,9 @@ const App = (() => {
   }
 
   // número de versión: tiene que coincidir con CACHE en sw.js ('bitacora-vN'); se muestra en Ajustes
-  const VERSION = 12;
+  const VERSION = 13;
 
-  return { $, $$, esc, money, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, copy, download, Prices, Cards, imgUrl, start, VERSION };
+  return { $, $$, esc, money, ars, inPesos, Fx, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, copy, download, Prices, Cards, imgUrl, start, VERSION };
 })();
 
 /* ---------- Inicio ---------- */

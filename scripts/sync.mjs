@@ -58,6 +58,23 @@ async function get(path, as = 'json') {
   }
 }
 
+// Cotización del dólar (blue y oficial del Banco Nación, venta) para ver los precios en pesos.
+// La app la pide en vivo a DolarApi; esta copia diaria es el respaldo si no hay conexión. Si falla, sigue sin ella.
+async function dolar() {
+  try {
+    const res = await fetch('https://dolarapi.com/v1/ambito/dolares', { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const fx = {};
+    for (const x of await res.json()) {
+      if ((x.casa === 'blue' || x.casa === 'bna') && x.venta > 0) fx[x.casa] = { compra: x.compra, venta: x.venta, fecha: x.fechaActualizacion };
+    }
+    return Object.keys(fx).length ? fx : null;
+  } catch (err) {
+    console.warn(`No pude bajar la cotización del dólar: ${err.message}`);
+    return null;
+  }
+}
+
 async function main() {
   let fuenteActualizada = null;
   try { fuenteActualizada = String((await get('/last-updated.txt', 'text')) || '').trim() || null; } catch { /* opcional */ }
@@ -108,12 +125,14 @@ async function main() {
   if (cards.length < 50) throw new Error(`Solo encontré ${cards.length} cartas: algo cambió en TCGCSV, no guardo nada`);
 
   await mkdir(dirname(OUT), { recursive: true });
+  const fx = await dolar();
   const data = {
     v: 1,
     updated: new Date().toISOString(),
     source: { name: 'TCGplayer vía TCGCSV', updated: fuenteActualizada, categoryId: cat.categoryId, categoryName: cat.name },
     groups: G,
     cards,
+    ...(fx ? { fx } : {}),
   };
   await writeFile(OUT, JSON.stringify(data));
   console.log(`Listo: ${cards.length} versiones de cartas en ${G.length} ediciones → ${OUT}`);

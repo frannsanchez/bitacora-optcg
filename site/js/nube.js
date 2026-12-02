@@ -938,8 +938,15 @@ App.register({
       if (Cloud.state.status === 'out' && Cloud.state.flash) this.mode = 'entrar'; // la sesión se cerró sola: mostramos cómo volver a entrar
       if (App.currentId() === 'cuenta' && !this.busy) this.render();
     });
+    App.on('fx', () => { if (App.currentId() === 'cuenta') this.paintMoney(); });
     el.addEventListener('click', e => {
       const t = e.target;
+      // moneda de los precios y qué dólar usar para pasarlos a pesos
+      const cb = t.closest('[data-cur]');
+      if (cb) { App.setSetting('currency', cb.dataset.cur); if (cb.dataset.cur === 'ars') App.Fx.load(); this.paintMoney(); return; }
+      const fb2 = t.closest('[data-fxtype]');
+      if (fb2) { App.setSetting('fxType', fb2.dataset.fxtype); this.paintMoney(); return; }
+      if (t.closest('#cu-fx')) { App.Fx.load(true); return; }
       const m = t.closest('[data-mode]'); if (m) { this.mode = m.dataset.mode; this.msg = null; this.ok = null; this.render(); return; }
       if (t.closest('#cu-sync')) { Cloud.sync(); return; }
       if (t.closest('#cu-retry')) { Cloud.boot(); return; }
@@ -978,8 +985,45 @@ App.register({
     if (this.mode === 'recuperar') this.mode = 'entrar';
     if (Cloud.invitation.get() && Cloud.state.status !== 'in') this.mode = 'crear'; // llegaste por una invitación
     this.render(); Cloud.checkEmail();
+    App.Fx.load();
   },
+  // la tarjeta de moneda va en todos los casos: con usuario, debajo de quién sos; sin usuario, al final
   render() {
+    this.renderAuth();
+    const who = this.el.querySelector('.who');
+    const card = this.moneyCard();
+    if (who && who.closest('.card')) who.closest('.card').insertAdjacentHTML('afterend', card);
+    else this.el.insertAdjacentHTML('beforeend', card);
+  },
+  paintMoney() {
+    const box = this.el.querySelector('#cu-money');
+    if (box) box.outerHTML = this.moneyCard();
+  },
+  moneyCard() {
+    const { esc, Fx, settings, ars } = App;
+    const cur = settings.currency, t = settings.fxType;
+    const c = Fx.cur(t);
+    const when = c && c.fecha ? (() => { try { return new Date(c.fecha).toLocaleString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }); } catch (e) { return ''; } })() : '';
+    const opt = (k, label) => { const r = Fx.rate(k); return `<button type="button" role="radio" data-fxtype="${k}" aria-checked="${t === k}">${label}${r ? `<span class="fxo">${ars(r)}</span>` : ''}</button>`; };
+    const name = Fx.name(t);
+    return `<div class="card fxcard" id="cu-money">
+      <h2>Moneda de los precios</h2>
+      <div class="seg" role="radiogroup" aria-label="Moneda de los precios">
+        <button type="button" role="radio" data-cur="usd" aria-checked="${cur === 'usd'}">Dólares (US$)</button>
+        <button type="button" role="radio" data-cur="ars" aria-checked="${cur === 'ars'}">Pesos ($)</button>
+      </div>
+      <p class="note">${cur === 'ars' ? 'Los precios de TCGplayer se pasan a pesos con este dólar:' : 'Ves los precios en dólares, como en TCGplayer. Si elegís pesos, se pasan con este dólar:'}</p>
+      <div class="seg" role="radiogroup" aria-label="Qué dólar usar">${opt('blue', 'Blue')}${opt('bna', 'Banco Nación')}</div>
+      <div class="fxnow">
+        ${c ? `<span class="fxv">${ars(c.venta)}</span><span class="fxs">${esc(name.charAt(0).toUpperCase() + name.slice(1))}, precio de venta${when ? `, actualizado el ${esc(when)}` : ''}.${cur === 'ars' ? ' Es el que se usa ahora.' : ''}</span>`
+          : `<span class="fxs">${Fx.state === 'loading' ? 'Buscando la cotización…' : 'Todavía no tengo esta cotización.'}</span>`}
+      </div>
+      ${Fx.error && Fx.state !== 'loading' ? `<div class="banner tone-warn"><span>No pude actualizar la cotización. ${c ? 'Uso la última que guardé.' : 'Mientras tanto, los precios siguen en dólares.'}</span></div>` : ''}
+      <p class="fhint">Fuente: Ámbito, a través de DolarApi. Se actualiza sola cada media hora mientras usás la app.</p>
+      <div class="vact"><button type="button" class="btn ghost small" id="cu-fx"${Fx.state === 'loading' ? ' disabled' : ''}>Actualizar cotización</button></div>
+    </div>`;
+  },
+  renderAuth() {
     const { esc } = App;
     const s = Cloud.state;
     const err = id => (this.msg && this.msg.form === id ? `<div class="banner tone-bad" role="alert"><span>${esc(this.msg.text)}</span></div>` : '');
