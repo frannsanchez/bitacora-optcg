@@ -134,6 +134,53 @@ const CardUI = (() => {
   return { img, dots, effect, basePid, fromPrice, isLeaderCard, changeQty, qtyIn, lineEntry, linePid, leaderImg, sets, versions, KIND_NAME, COLOR_CSS };
 })();
 
+/* Meta de torneos (data/meta.json, lo baja la tarea diaria de onepiece.gg): para cada líder, sus cartas más jugadas
+   en mazos de torneo de los últimos 30 días. Sirve para recomendar qué cartas se juegan con cada carta. */
+const Meta = (() => {
+  let data = null, state = 'idle', p = null;
+  const MIN_DECKS = 5; // con menos mazos el dato es muy flojo para recomendar
+  function load() {
+    if (p) return p;
+    state = 'loading';
+    p = fetch('data/meta.json', { cache: 'no-cache' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { data = j && j.leaders ? j : null; state = data ? 'ok' : 'missing'; })
+      .catch(() => { state = data ? 'ok' : 'error'; p = null; })
+      .then(() => { App.emit('meta'); return data; });
+    return p;
+  }
+  const leader = num => (data && data.leaders[num]) || null;
+  // líderes que juegan esta carta, del que más la usa al que menos (por cantidad de mazos que la llevan)
+  function leadersFor(num) {
+    if (!data) return [];
+    const out = [];
+    for (const [L, info] of Object.entries(data.leaders)) {
+      if (info.decks < MIN_DECKS) continue;
+      const c = info.cards.find(x => x[0] === num);
+      if (c) out.push({ num: L, info, weight: c[1], copies: c[2], score: info.decks * c[1] });
+    }
+    return out.sort((a, b) => b.score - a.score);
+  }
+  // cartas que suelen ir con esta: las más jugadas de los líderes que la usan, pesadas por cuántos mazos las llevan juntas
+  function together(num, max = 12) {
+    const ls = leadersFor(num).slice(0, 4);
+    const acc = new Map();
+    let total = 0;
+    for (const l of ls) {
+      total += l.score;
+      for (const [n, w, copies] of l.info.cards) {
+        if (n === num) continue;
+        const o = acc.get(n) || { num: n, score: 0, copies: 0, cw: 0 };
+        o.score += l.score * w; o.copies += (copies || 0) * l.score * w; o.cw += l.score * w;
+        acc.set(n, o);
+      }
+    }
+    return [...acc.values()].map(o => ({ num: o.num, share: total ? o.score / total : 0, copies: o.cw ? Math.round(o.copies / o.cw) : null }))
+      .sort((a, b) => b.share - a.share).slice(0, max);
+  }
+  return { load, leader, leadersFor, together, MIN_DECKS, get data() { return data; }, get state() { return state; } };
+})();
+
 /* ---------- índice ---------- */
 App.register({
   id: 'cartas', title: 'Cartas', short: 'Cartas', nav: true, tab: true, home: true, icon: App.ICONS.cartas,
@@ -328,15 +375,17 @@ App.register({
       const deck = this.deck || Decks.get(el.querySelector('#cd-deck')?.value);
       if (!deck) { App.toast('Primero creá un mazo o una lista en la pestaña Mazos'); return; }
       const box = q.closest('[data-key]');
-      const n = CardUI.changeQty(deck, this.num, +q.dataset.q, box ? box.dataset.key : null);
+      const num = (box && box.dataset.num) || this.num;
+      const n = CardUI.changeQty(deck, num, +q.dataset.q, box && box.dataset.key ? box.dataset.key : null);
       if (!this.deck) App.toast(n ? `Tenés ${n}× en “${deck.name}”` : `La sacaste de “${deck.name}”`);
       this.render();
     });
     el.addEventListener('change', e => { if (e.target.id === 'cd-deck') { this.target = e.target.value; this.render(); } });
     const again = () => { if (App.currentId() === 'carta') this.render(); };
-    App.on('cards', again); App.on('prices', again); App.on('settings', again);
+    App.on('cards', again); App.on('prices', again); App.on('settings', again); App.on('meta', again);
   },
   show(param) {
+    Meta.load();
     const m = String(param || '').match(/^([^~@]+)(?:~(\d+))?(?:@(.+))?$/) || [];
     this.num = String(m[1] || '').toUpperCase();
     this.pid = m[2] ? +m[2] : null;
@@ -345,6 +394,54 @@ App.register({
     this.render();
   },
   link(pid) { return `#carta/${encodeURIComponent(`${this.num}${pid ? '~' + pid : ''}${this.deck ? '@' + this.deck.id : ''}`)}`; },
+  // recomendaciones a partir del meta de torneos: con un líder, sus cartas más jugadas; con otra carta,
+  // los líderes que la juegan y las cartas que suelen ir con ella
+  recsHTML(c) {
+    const { esc, Prices } = App;
+    const num = this.num, deck = this.deck, M = Meta.data;
+    if (!M) return ''; // todavía no cargó o no hay datos: la ficha sigue igual
+    const src = M.source || {};
+    const pct = w => `${Math.round(w * 100)}%`;
+    const link = n => `#carta/${encodeURIComponent(`${n}${deck ? '@' + deck.id : ''}`)}`;
+    const nameOf = n => Prices.cardName(n) || (App.Cards.get(n) || {}).name || n;
+    const tile = (n, line) => {
+      const q = deck ? CardUI.qtyIn(deck, n).total : 0;
+      return `<div class="rtile">
+        <a class="cimg" href="${link(n)}" aria-label="${esc(nameOf(n))}">${CardUI.img(CardUI.basePid(n), nameOf(n))}</a>
+        <span class="rmeta"><b>${esc(nameOf(n))}</b><small>${esc(line)}</small></span>
+        ${deck ? `<div class="cqty sm" data-num="${esc(n)}" data-key=""><button type="button" data-q="-1" aria-label="Sacar una"${q ? '' : ' disabled'}>−</button><span class="qv">${q}</span><button type="button" data-q="1" aria-label="Agregar una">+</button></div>` : ''}
+      </div>`;
+    };
+    const copies = x => (x ? `${x}× ` : '');
+    const foot = slug => `<p class="fhint">Datos de torneos de los últimos 30 días${src.set ? ` (formato ${esc(src.set)})` : ''}, de <a href="${slug ? `https://onepiece.gg/meta/${encodeURIComponent(slug)}/` : esc(src.url || 'https://onepiece.gg/meta/')}" target="_blank" rel="noopener">onepiece.gg</a>. Actualizado el ${esc(App.fdate(M.updated))}.</p>`;
+    const L = Meta.leader(num);
+    if (L && (!c || c.type === 'Leader')) {
+      if (!L.cards.length) return '';
+      return `<div class="card recs">
+        <h2>Lo que más se juega con este líder</h2>
+        <p class="note">En ${L.decks} ${L.decks === 1 ? 'mazo' : 'mazos'} de torneo con ${esc(nameOf(num))}${L.share ? `, que es el ${String(L.share).replace('.', ',')}% del meta` : ''}. Cada carta dice cuántas copias suele llevar y en qué parte de los mazos aparece.</p>
+        <div class="rgrid">${L.cards.map(([n, w, cp]) => tile(n, `${copies(cp)}en el ${pct(w)}`)).join('')}</div>
+        ${foot(L.slug)}
+      </div>`;
+    }
+    if (c && c.type === 'Leader') return ''; // líder sin datos de torneo
+    const ls = Meta.leadersFor(num);
+    if (!ls.length) {
+      return `<div class="card recs"><h2>Recomendaciones</h2><p class="note">Esta carta no está entre las más jugadas de ningún líder en los torneos recientes, así que no hay recomendaciones para ella.</p>${foot('')}</div>`;
+    }
+    const tog = Meta.together(num);
+    return `<div class="card recs">
+      <h2>Se juega con estos líderes</h2>
+      <ul class="lrows">${ls.slice(0, 5).map(l => `<li><a class="lrow" href="${link(l.num)}">
+        <span class="vimg">${CardUI.img(CardUI.basePid(l.num), nameOf(l.num))}</span>
+        <span class="vinfo"><b>${esc(nameOf(l.num))}</b><small>${esc(l.num)}, ${l.info.decks} mazos de torneo</small></span>
+        <span class="lpct"><b>${pct(l.weight)}</b><small>${l.copies ? `${l.copies} ${l.copies === 1 ? 'copia' : 'copias'}` : 'de sus mazos'}</small></span>
+      </a></li>`).join('')}</ul>
+      <p class="note">El porcentaje es la parte de los mazos de ese líder que la juegan.</p>
+      ${tog.length ? `<h2>Suele ir con</h2><p class="note">Lo que más aparece en los mazos de esos líderes, con las copias que suelen llevar.</p><div class="rgrid">${tog.map(t => tile(t.num, `${copies(t.copies)}en el ${pct(t.share)}`)).join('')}</div>` : ''}
+      ${foot(ls[0].info.slug)}
+    </div>`;
+  },
   render() {
     const { esc, money, Prices, Cards, PRICE_LABEL, PRICE_ORDER, settings } = App;
     const num = this.num, c = Cards.get(num), deck = this.deck;
@@ -415,6 +512,7 @@ App.register({
           ${add}
         </div>
       </div>
+      ${this.recsHTML(c)}
       <div class="card">
         <h2>Versiones y precios</h2>
         <p class="hint">${target ? `Sumá cada versión por separado: por ejemplo, 3 comunes y 1 paralela${target ? ` en “${esc(target.name)}”` : ''}.` : 'Tocá una imagen para ver esa versión más grande.'}</p>

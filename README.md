@@ -16,6 +16,7 @@ Un índice con todas las cartas del juego y su imagen.
 - Filtrás por edición, tipo (líder, personaje, evento, escenario), costo y hasta 2 colores a la vez, como un líder: por ejemplo, todos los Zoro rojos y verdes.
 - Ves cada versión por separado: la común, las paralelas, las manga, las SP, etc., cada una con su propio precio.
 - Al tocar una carta se abre su ficha: la imagen grande, el texto, el poder, el counter, sus versiones y lo que sale cada una. Hay un link a TCGplayer para comprarla.
+- **Recomendaciones:** en la ficha de un líder ves las cartas que más se juegan con él en los torneos del último mes, con cuántas copias suelen ir. En cualquier otra carta ves qué líderes la juegan y qué cartas suelen acompañarla. Los datos salen de [onepiece.gg](https://onepiece.gg/meta/).
 
 ### Armar mazos y listas de cartas, y ver cuánto cuestan
 
@@ -102,8 +103,8 @@ site/                    lo que se publica
   js/nube.js             Cloud (Firebase), Stars (valoraciones) y las vistas de grupos y cuenta
   js/firebase-config.js  datos públicos del proyecto de Firebase
   sw.js                  guarda la app para usarla sin conexión
-  data/                  prices.json y cards.json (los genera la tarea diaria, no se versionan)
-scripts/sync.mjs         baja precios, ediciones y fichas de TCGCSV
+  data/                  prices.json, cards.json y meta.json (los genera la tarea diaria, no se versionan)
+scripts/sync.mjs         baja precios, ediciones y fichas de TCGCSV, la cotización del dólar y el meta de onepiece.gg
 firestore.rules          reglas de seguridad de Firebase
 .github/workflows/       publicar.yml: la tarea que publica todo
 CLAUDE.md                notas detalladas para hacer cambios
@@ -123,6 +124,7 @@ CLAUDE.md                notas detalladas para hacer cambios
 
 - La tarea `.github/workflows/publicar.yml` corre en cada push a `main`, todos los días a las 03:23 UTC (00:23 en Argentina) y a mano desde **Actions → Publicar app y precios → Run workflow**.
 - `scripts/sync.mjs` baja de [TCGCSV](https://tcgcsv.com) (espejo diario de TCGplayer, categoría One Piece) los precios Market, Low y Mid de cada producto, las ediciones con su fecha y la ficha de cada carta. Mid es la "Listed Median" de TCGplayer.
+- `sync.mjs` también baja el meta de torneos de onepiece.gg (un pedido por día a `api.dotgg.gg/cgfw/getmetasnapshot`) y lo guarda en `site/data/meta.json`: por líder, sus 12 cartas más jugadas en los últimos 30 días. No es una API pública documentada: si cambia o falla, la tarea sigue y la app muestra las fichas sin recomendaciones.
 - `sync.mjs` también guarda en `prices.json` (`fx`) la cotización del dólar blue y del Banco Nación, como respaldo para cuando la app no puede consultar DolarApi.
 - **Moneda:** `App.money()` recibe dólares y muestra US$ o pesos según lo elegido en Cuenta (`settings.currency` y `settings.fxType`). `App.Fx` pide la cotización de venta a `https://dolarapi.com/v1/ambito/dolares`, la guarda en el dispositivo y la renueva cada media hora.
 - La versión "común" de cada número es la que elige `sync.mjs`. Los nombres de TCGplayer son irregulares, así que para reconocer las versiones se usan `Prices.isBase` y `Prices.variant`.

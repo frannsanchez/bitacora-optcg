@@ -491,6 +491,28 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background:
   .print.withq > a { grid-row: span 3; }
 }
 
+/* ---------- recomendaciones (meta de torneos) ---------- */
+.recs > h2 + .note { margin-top: -6px; }
+.recs > h2:not(:first-child) { margin-top: 8px; }
+.recs .fhint { margin: 0; }
+.rgrid { display: grid; gap: 14px 10px; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+@media (min-width: 760px) { .rgrid { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); } }
+.rtile { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.rtile .cimg { display: block; border-radius: var(--r-sm); overflow: hidden; aspect-ratio: 200 / 279; background: var(--surface-2); }
+.rtile .cimg img, .rtile .cimg .noimg { width: 100%; height: 100%; object-fit: cover; display: block; }
+@media (hover: hover) { .rtile .cimg:hover { outline: 2px solid var(--accent-2); outline-offset: 2px; } }
+.rmeta { display: grid; gap: 1px; min-width: 0; }
+.rmeta b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rmeta small { font-size: 12px; color: var(--accent-2); font-weight: 700; font-variant-numeric: tabular-nums; }
+.rtile .cqty.sm { grid-template-columns: 30px 1fr 30px; }
+.rtile .cqty.sm button { height: 32px; font-size: 17px; }
+.lrows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lrow { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 12px 8px 10px; border-radius: var(--r-md); background: var(--surface-2); color: var(--ink); text-decoration: none; }
+@media (hover: hover) { .lrow:hover { background: var(--surface-3); } }
+.lpct { display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; }
+.lpct b { font-size: 17px; color: var(--accent-2); font-weight: 800; }
+.lpct small { font-size: 12px; color: var(--muted); }
+
 /* ---------- índice de cartas ---------- */
 .filters { gap: 14px; }
 .frow { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }

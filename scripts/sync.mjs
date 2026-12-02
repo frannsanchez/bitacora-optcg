@@ -11,6 +11,7 @@ import { dirname } from 'node:path';
 const BASE = process.env.TCGCSV_BASE || 'https://tcgcsv.com';
 const OUT = process.env.OUT || 'site/data/prices.json';
 const OUT_CARDS = process.env.OUT_CARDS || 'site/data/cards.json'; // datos de cada carta (tipo, color, texto...) para el índice
+const OUT_META = process.env.OUT_META || 'site/data/meta.json'; // cartas más jugadas con cada líder en torneos (de onepiece.gg)
 // TCGCSV pide un User-Agent propio y no hacer pedidos demasiado seguidos
 const UA = 'bitacora-optcg/1.0 (app personal de precios de mazos; sincroniza 1 vez por dia)';
 const PAUSA_MS = 150;
@@ -72,6 +73,48 @@ async function dolar() {
   } catch (err) {
     console.warn(`No pude bajar la cotización del dólar: ${err.message}`);
     return null;
+  }
+}
+
+// Meta de torneos de onepiece.gg: para cada líder, las 12 cartas más jugadas en los mazos de torneo de los
+// últimos 30 días (en qué parte de los mazos aparece cada una y cuántas copias lleva). Es el mismo dato que
+// muestra gratis cada página de líder en onepiece.gg/meta/. Un solo pedido por día; si falla, la app sigue sin
+// recomendaciones.
+async function metaTorneos() {
+  try {
+    const res = await fetch('https://api.dotgg.gg/cgfw/getmetasnapshot?game=onepiece&window=auto', { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = await res.json();
+    const base = id => String(id || '').toUpperCase().replace(/_P\d+$/, '').trim();
+    const NUM = /^([A-Z]{1,4}\d{0,2}-\d{3}[A-Z]?|P-\d{3})$/;
+    const leaders = {};
+    for (const a of j.archetypes || []) {
+      const L = base(a.leader);
+      if (!NUM.test(L)) continue;
+      const decks = Number(a.decks) || 0;
+      if (leaders[L] && leaders[L].decks >= decks) continue; // dos arquetipos con el mismo líder: queda el más jugado
+      const seen = new Set(); const cards = [];
+      for (const c of a.cards || []) {
+        const n = base(c.id);
+        if (!NUM.test(n) || n === L || seen.has(n)) continue; // el líder también figura en la lista: no cuenta
+        seen.add(n);
+        cards.push([n, Math.round(Math.max(0, Math.min(1, Number(c.weight) || 0)) * 1000) / 1000, Number(c.in_deck) || null]);
+      }
+      leaders[L] = { name: String(a.name || ''), slug: String(a.slug || ''), share: Number(a.share) || 0, decks, cards };
+    }
+    if (!Object.keys(leaders).length) throw new Error('la respuesta no trae líderes');
+    const s = j.sample || {};
+    const iso = t => (Number(t) > 0 ? new Date(Number(t) * 1000).toISOString() : null);
+    const out = {
+      v: 1, updated: new Date().toISOString(),
+      source: { name: 'onepiece.gg', url: 'https://onepiece.gg/meta/', set: String(j.set_code || ''), window: String(j.window || ''), decks: Number(s.decks) || 0, events: Number(s.events) || 0, from: iso(s.from), to: iso(s.to) },
+      leaders,
+    };
+    await mkdir(dirname(OUT_META), { recursive: true });
+    await writeFile(OUT_META, JSON.stringify(out));
+    console.log(`Meta: ${Object.keys(leaders).length} líderes de ${out.source.decks} mazos de torneo → ${OUT_META}`);
+  } catch (err) {
+    console.warn(`No pude bajar el meta de onepiece.gg: ${err.message}`);
   }
 }
 
@@ -148,6 +191,7 @@ async function main() {
   }
   await mkdir(dirname(OUT_CARDS), { recursive: true });
   await writeFile(OUT_CARDS, JSON.stringify({ v: 1, updated: data.updated, cards: fichas }));
+  await metaTorneos();
   console.log(`Fichas: ${meta.size} cartas distintas → ${OUT_CARDS}`);
 }
 
