@@ -49,8 +49,11 @@ Un índice con todas las cartas del juego y su imagen.
 
 Para cuando no sabés si atacar con todo o esperar un turno.
 
-- Cargás la vida, el poder del líder y la mano del rival, sus blockers y los DON!! que le quedan. También cargás tus atacantes con su poder y los DON!! que tenés libres.
-- **Te dice si llegás al letal:** seguro, probable, con riesgo o no.
+- **Se carga con toques, sin teclado:** las vidas del rival (hasta 10, para los líderes que se curan o arrancan con 6), el poder de su líder, su mano (de 0 a 10, o más a mano), sus blockers y sus DON!! activos. Los poderes se ven en miles: 5k, 7k.
+- **Tus atacantes son fichas:** cada una muestra su poder total. Al tocarla elegís el poder, el buff del turno y sus efectos (doble ataque, imbloqueable, banish). Los DON!! libres se marcan tocando las fichas.
+- **Cómo juega el mazo rival** (counters de 2000, eventos, el efecto de su líder, triggers) va en un panel aparte: lo cargás una vez y queda para toda la partida.
+- **Turno siguiente** borra los buffs y su mesa y deja lo que sabés de su mazo. Desde el menú ⋮ empezás una partida nueva o cargás el ejemplo.
+- **Te dice si llegás al letal:** seguro, probable, con riesgo o no. El veredicto queda siempre arriba, con el orden de ataque resumido; al tocarlo ves el plan completo.
 - **Te arma el plan:** en qué orden atacar y cómo repartir los DON!!.
 - **Te muestra qué pasa según lo que tenga en la mano el rival:** mano perfecta, normal o floja.
 - **Te dice qué cambiaría el resultado,** por ejemplo un DON!! más o sacar un blocker.
