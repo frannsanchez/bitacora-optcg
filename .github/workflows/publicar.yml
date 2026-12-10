@@ -18,13 +18,13 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# Armar y publicar van en dos tareas separadas: desde fines de noviembre de 2026, si deploy-pages corre
+# justo después de subir el paquete, GitHub a veces todavía no lo encuentra ("No artifacts named github-pages",
+# ver actions/deploy-pages#451 y #458). Por eso también se reintenta la publicación una vez.
 jobs:
-  publicar:
+  armar:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,5 +36,21 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+
+  publicar:
+    needs: armar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.reintento.outputs.page_url || steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - name: Esperar antes de reintentar
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - id: reintento
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
