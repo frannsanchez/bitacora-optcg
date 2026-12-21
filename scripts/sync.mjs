@@ -2,8 +2,12 @@
 // (un espejo gratuito de la API de TCGplayer) y los guarda en site/data/prices.json.
 // La app lee ese archivo desde el mismo sitio, así funciona en el celular y sin conexión.
 //
+// Si TCGCSV u onepiece.gg fallan, reusa los datos que ya están publicados en el sitio (con un aviso en Actions),
+// así un cambio en la app se publica igual. Solo corta si no hay precios nuevos ni publicados.
+//
 // Uso: node scripts/sync.mjs
-// Variables opcionales: TCGCSV_BASE (para pruebas), OUT (archivo de salida).
+// Variables opcionales: TCGCSV_BASE (para pruebas), OUT (archivo de salida), PUBLISHED_URL (dirección del sitio
+// publicado; en GitHub Actions, si falta, se arma con el nombre del repositorio).
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -17,6 +21,30 @@ const UA = 'bitacora-optcg/1.0 (app personal de precios de mazos; sincroniza 1 v
 const PAUSA_MS = 150;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// en GitHub Actions, "::warning::" queda como aviso amarillo en el resumen de la tarea
+const aviso = msg => console.log(`::warning::${msg}`);
+
+// Sitio ya publicado: de ahí salen los datos de ayer si una fuente falla.
+const PUBLISHED = (() => {
+  if (process.env.PUBLISHED_URL) return process.env.PUBLISHED_URL.replace(/\/+$/, '');
+  const [owner, repo] = String(process.env.GITHUB_REPOSITORY || '').split('/');
+  return owner && repo ? `https://${owner.toLowerCase()}.github.io/${repo}` : '';
+})();
+async function publicado(file) {
+  if (!PUBLISHED) return null;
+  try {
+    const res = await fetch(`${PUBLISHED}/data/${file}?t=${Date.now()}`, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.warn(`No pude bajar ${file} del sitio publicado (${PUBLISHED}): ${err.message}`);
+    return null;
+  }
+}
+async function guardar(path, data) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(data));
+}
 const results = j => (Array.isArray(j) ? j : j && Array.isArray(j.results) ? j.results : []);
 const r2 = v => (v === null || v === undefined || v === '' || Number.isNaN(+v) ? null : Math.round(+v * 100) / 100);
 const int = v => (v === null || v === undefined || v === '' || Number.isNaN(parseInt(v, 10)) ? null : parseInt(v, 10));
@@ -110,15 +138,41 @@ async function metaTorneos() {
       source: { name: 'onepiece.gg', url: 'https://onepiece.gg/meta/', set: String(j.set_code || ''), window: String(j.window || ''), decks: Number(s.decks) || 0, events: Number(s.events) || 0, from: iso(s.from), to: iso(s.to) },
       leaders,
     };
-    await mkdir(dirname(OUT_META), { recursive: true });
-    await writeFile(OUT_META, JSON.stringify(out));
+    await guardar(OUT_META, out);
     console.log(`Meta: ${Object.keys(leaders).length} líderes de ${out.source.decks} mazos de torneo → ${OUT_META}`);
   } catch (err) {
-    console.warn(`No pude bajar el meta de onepiece.gg: ${err.message}`);
+    // sin el meta de hoy se publica el de la última vez (la ficha muestra de qué fecha es)
+    const viejo = await publicado('meta.json');
+    if (viejo && viejo.leaders) {
+      await guardar(OUT_META, viejo);
+      aviso(`No pude bajar el meta de onepiece.gg (${err.message}): publico el del ${String(viejo.updated || '').slice(0, 10)}.`);
+    } else {
+      aviso(`No pude bajar el meta de onepiece.gg (${err.message}) y no había uno publicado: las fichas salen sin recomendaciones.`);
+    }
   }
 }
 
+// Si TCGCSV falla: los precios y las fichas que ya están publicados, con la cotización del dólar de hoy.
+async function reusarPrecios(motivo) {
+  const [precios, fichas] = await Promise.all([publicado('prices.json'), publicado('cards.json')]);
+  if (!precios || !Array.isArray(precios.cards) || precios.cards.length < 50 || !fichas || !fichas.cards) return false;
+  const fx = await dolar();
+  if (fx) precios.fx = fx;
+  await guardar(OUT, precios);
+  await guardar(OUT_CARDS, fichas);
+  aviso(`TCGCSV falló (${motivo}): publico los precios del ${String(precios.updated || '').slice(0, 10)} que ya estaban en el sitio.`);
+  return true;
+}
+
 async function main() {
+  let ok = true;
+  try { await tcgcsv(); }
+  catch (err) { ok = await reusarPrecios(err.message || String(err)); }
+  if (!ok) throw new Error('TCGCSV falló y no pude reusar los precios publicados: no publico para no dejar la app sin precios.');
+  await metaTorneos();
+}
+
+async function tcgcsv() {
   let fuenteActualizada = null;
   try { fuenteActualizada = String((await get('/last-updated.txt', 'text')) || '').trim() || null; } catch { /* opcional */ }
 
@@ -167,7 +221,6 @@ async function main() {
   // si algo salió mal no pisamos los precios anteriores con un archivo vacío
   if (cards.length < 50) throw new Error(`Solo encontré ${cards.length} cartas: algo cambió en TCGCSV, no guardo nada`);
 
-  await mkdir(dirname(OUT), { recursive: true });
   const fx = await dolar();
   const data = {
     v: 1,
@@ -177,7 +230,7 @@ async function main() {
     cards,
     ...(fx ? { fx } : {}),
   };
-  await writeFile(OUT, JSON.stringify(data));
+  await guardar(OUT, data);
   console.log(`Listo: ${cards.length} versiones de cartas en ${G.length} ediciones → ${OUT}`);
 
   const fichas = {};
@@ -189,9 +242,7 @@ async function main() {
     // [nombre, tipo, colores, costo, poder, counter, vida, atributo, subtipos, texto, productId de la versión común]
     fichas[num] = [cleanName(m.best.name, keep), x.CardType || '', x.Color || '', int(x.Cost), int(x.Power), int(x.Counterplus), int(x.Life), x.Attribute || '', x.Subtypes || '', cleanText(x.Description), m.best.pid];
   }
-  await mkdir(dirname(OUT_CARDS), { recursive: true });
-  await writeFile(OUT_CARDS, JSON.stringify({ v: 1, updated: data.updated, cards: fichas }));
-  await metaTorneos();
+  await guardar(OUT_CARDS, { v: 1, updated: data.updated, cards: fichas });
   console.log(`Fichas: ${meta.size} cartas distintas → ${OUT_CARDS}`);
 }
 

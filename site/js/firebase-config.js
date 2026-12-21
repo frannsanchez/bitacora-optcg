@@ -1,6 +1,6 @@
 /* Datos del proyecto de Firebase "bitacora-optcg".
-   No son secretos: lo que protege los datos son las reglas de firestore.rules
-   (cargadas en la consola de Firebase, con el código real del grupo). */
+   No son secretos: lo que protege los datos son las reglas de firestore.rules,
+   que se cargan en la consola de Firebase. */
 window.BITACORA_FIREBASE = {
   apiKey: 'AIzaSyCDAW-npH1pA8x4reSReepxXeZzMFwBjdw',
   authDomain: 'bitacora-optcg.firebaseapp.com',

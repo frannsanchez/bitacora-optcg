@@ -21,21 +21,26 @@ App.register({
       try {
         const data = JSON.parse(await e.target.files[0].text());
         if (!data || data.app !== 'bitacora-optcg' || !Array.isArray(data.mazos)) throw new Error('formato');
-        const now = Decks.all().length;
-        const yes = await App.confirm({ title: '¿Restaurar el respaldo?', text: `Tus ${App.plural(now, 'mazo', 'mazos')} de este dispositivo se reemplazan por ${App.plural(data.mazos.length, 'el del archivo', 'los del archivo')} (${data.mazos.length}).`, ok: 'Restaurar', danger: true });
+        const now = Decks.all().length, n = data.mazos.length;
+        // con usuario, los mazos del archivo se suben a tu cuenta y los que ya estaban ahí se quedan
+        const text = this.signedIn()
+          ? `${n === 1 ? 'El mazo del archivo se guarda' : `Los ${n} mazos del archivo se guardan`} en tu cuenta de ${Cloud.me.username}. Los que ya tenías en tu cuenta se mantienen; si alguno es el mismo mazo, queda la versión del archivo.`
+          : `${now === 1 ? 'El mazo' : `Los ${now} mazos`} de este dispositivo se reemplazan por ${n === 1 ? 'el del archivo' : `los ${n} del archivo`}.`;
+        const yes = await App.confirm({ title: '¿Restaurar el respaldo?', text, ok: 'Restaurar', danger: !this.signedIn() });
         e.target.value = '';
         if (!yes) return;
-        const before = Decks.all().slice();
-        Decks.replaceAll(data.mazos);
+        const r = Decks.restoreBackup(data.mazos);
         if (data.letal) App.store.set('optcg-letal-v1', data.letal);
-        App.toast(`Restauraste ${App.plural(data.mazos.length, 'mazo', 'mazos')}`, 'Deshacer', () => Decks.replaceAll(before));
+        App.toast(`Restauraste ${App.plural(r.count, 'mazo', 'mazos')}`, 'Deshacer', () => Decks.undoRestore(r));
       } catch (err) {
         App.toast('Ese archivo no es un respaldo de Bitácora');
       }
       e.target.value = '';
     });
     App.on('prices', () => { if (App.currentId() === 'ajustes') this.render(); });
+    App.on('cloud', () => { if (App.currentId() === 'ajustes') this.render(); });
   },
+  signedIn() { return typeof Cloud !== 'undefined' && Cloud.state.status === 'in' && !!Cloud.me; },
   show() { this.render(); },
   render() {
     const { esc, settings, Prices, fdate } = App;
@@ -68,7 +73,9 @@ App.register({
       </div>
       <div class="card">
         <h2>Respaldo</h2>
-        <p class="note">Tus mazos se guardan solo en este dispositivo. Descargá un respaldo para pasarlos a otro celular o a la PC.</p>
+        <p class="note">${this.signedIn()
+          ? `Tus mazos ya se guardan en tu cuenta (${esc(Cloud.me.username)}). Igual podés descargar una copia en un archivo para tenerla aparte.`
+          : 'Sin usuario, tus mazos se guardan solo en este dispositivo. Descargá un respaldo para pasarlos a otro celular o a la PC, o <a href="#cuenta">entrá con tu usuario</a> para tenerlos en todos lados.'}</p>
         <div class="vact">
           <button type="button" class="btn" id="aj-backup">Descargar respaldo</button>
           <button type="button" class="btn ghost" id="aj-restore">Restaurar respaldo</button>

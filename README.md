@@ -69,7 +69,7 @@ Para cuando no sabés si atacar con todo o esperar un turno.
 
 - **Qué precio usar:** la mediana de TCGplayer (la que viene elegida), el Market (lo que se viene pagando) o el Low (la publicación más barata).
 - **Qué versión contar por defecto:** la común o la más barata de cada carta.
-- **Respaldo:** descargás tus mazos en un archivo y los restaurás en otro dispositivo, aunque no tengas usuario.
+- **Respaldo:** descargás tus mazos en un archivo y los restaurás en otro dispositivo, aunque no tengas usuario. Si entraste con tu usuario, los mazos del archivo se suman a tu cuenta y los que ya tenías se mantienen.
 
 ### En el celular
 
@@ -129,6 +129,7 @@ CLAUDE.md                notas detalladas para hacer cambios
 - `scripts/sync.mjs` baja de [TCGCSV](https://tcgcsv.com) (espejo diario de TCGplayer, categoría One Piece) los precios Market, Low y Mid de cada producto, las ediciones con su fecha y la ficha de cada carta. Mid es la "Listed Median" de TCGplayer.
 - `sync.mjs` también baja el meta de torneos de onepiece.gg (un pedido por día a `api.dotgg.gg/cgfw/getmetasnapshot`) y lo guarda en `site/data/meta.json`: por líder, sus 12 cartas más jugadas en los últimos 30 días. No es una API pública documentada: si cambia o falla, la tarea sigue y la app muestra las fichas sin recomendaciones.
 - `sync.mjs` también guarda en `prices.json` (`fx`) la cotización del dólar blue y del Banco Nación, como respaldo para cuando la app no puede consultar DolarApi.
+- **Si TCGCSV u onepiece.gg fallan,** `sync.mjs` reusa los datos que ya están publicados en el sitio (el workflow le pasa la dirección) y deja un aviso amarillo en la tarea. La app se publica igual, con los precios del último día que anduvo, así un cambio en el código no queda trabado por una fuente caída. Solo corta si no hay precios nuevos ni publicados.
 - **Moneda:** `App.money()` recibe dólares y muestra US$ o pesos según lo elegido en Cuenta (`settings.currency` y `settings.fxType`). `App.Fx` pide la cotización de venta a `https://dolarapi.com/v1/ambito/dolares`, la guarda en el dispositivo y la renueva cada media hora.
 - La versión "común" de cada número es la que elige `sync.mjs`. Los nombres de TCGplayer son irregulares, así que para reconocer las versiones se usan `Prices.isBase` y `Prices.variant`.
 - **Si los precios dejan de actualizarse:** GitHub pausa las tareas programadas después de 60 días sin cambios en el repositorio y avisa por mail. Se reactiva en **Actions**, eligiendo la tarea y tocando **Enable workflow**.

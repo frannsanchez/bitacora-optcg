@@ -99,7 +99,25 @@ const Decks = (() => {
     save(); return { d, i };
   }
   function restore(r) { list.splice(r.i, 0, r.d); tomb = tomb.filter(x => x !== r.d.id); store.set(TKEY, tomb); r.d.dirty = true; save(); }
-  function replaceAll(arr) { list = arr.map(d => ({ ...d, dirty: true })); save(); }
+  // Respaldo: lo que viene del archivo cuenta como mazos nuevos de este dispositivo (sin dueño ni "ya subido"),
+  // así se suben a la cuenta que esté abierta y la sincronización no los toma por borrados en otro dispositivo.
+  // Con usuario, los mazos que ya estaban en la cuenta vuelven solos en la próxima sincronización.
+  function restoreBackup(arr) {
+    const prev = list.slice();
+    const incoming = (arr || []).filter(d => d && d.id && Array.isArray(d.cards))
+      .map(d => ({ ...d, cards: tidy(d.cards), owner: null, synced: false, dirty: !d.ejemplo }));
+    const ids = new Set(incoming.map(d => d.id));
+    tomb = tomb.filter(x => !ids.has(x)); store.set(TKEY, tomb);
+    list = incoming; save();
+    return { prev, ids, count: incoming.length };
+  }
+  // deshacer: vuelve lo que había; lo del respaldo que no estaba antes y ya se subió se borra también de la nube
+  function undoRestore(r) {
+    const before = new Set(r.prev.map(d => d.id));
+    for (const id of r.ids) { const d = get(id); if (!before.has(id) && d && d.synced && !tomb.includes(id)) tomb.push(id); }
+    store.set(TKEY, tomb);
+    list = r.prev.map(d => ({ ...d, dirty: !!d.dirty || !d.ejemplo })); save();
+  }
   const tombs = () => tomb.slice();
   function untomb(id) { tomb = tomb.filter(x => x !== id); store.set(TKEY, tomb); }
   function setAll(arr) { list = arr; save(true); }
@@ -134,7 +152,7 @@ const Decks = (() => {
     return { total: Math.round(total * 100) / 100, missing, approx, rows };
   }
 
-  return { parse, toText, fromText, tidy, qtyOf, isList, make, all: () => list, get, add, update, remove, restore, replaceAll, tombs, untomb, setAll, leader, counts, over, price, KEY };
+  return { parse, toText, fromText, tidy, qtyOf, isList, make, all: () => list, get, add, update, remove, restore, restoreBackup, undoRestore, tombs, untomb, setAll, leader, counts, over, price, KEY };
 })();
 
 /* ---------- lista de mazos y listas ---------- */

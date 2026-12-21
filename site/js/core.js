@@ -112,6 +112,8 @@ const App = (() => {
     toastTimer = setTimeout(hideToast, 6000);
   }
   function hideToast() { $('#toast').hidden = true; }
+  // ¿hay un aviso con botón en pantalla (por ejemplo "Deshacer")? Los avisos de fondo no lo tapan
+  const toastBusy = () => !$('#toast').hidden && !$('#toast-btn').hidden;
 
   async function copy(text, msg = 'Copiado') {
     try { await navigator.clipboard.writeText(text); toast(msg); return true; } catch (e) {
@@ -391,9 +393,9 @@ const App = (() => {
   }
 
   // número de versión: tiene que coincidir con CACHE en sw.js ('bitacora-vN'); se muestra en Ajustes
-  const VERSION = 16;
+  const VERSION = 17;
 
-  return { $, $$, esc, confirm, money, ars, inPesos, Fx, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, copy, download, Prices, Cards, imgUrl, start, VERSION };
+  return { $, $$, esc, confirm, money, ars, inPesos, Fx, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, toastBusy, copy, download, Prices, Cards, imgUrl, start, VERSION };
 })();
 
 /* ---------- Inicio ---------- */

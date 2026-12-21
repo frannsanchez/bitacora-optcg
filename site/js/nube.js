@@ -347,7 +347,8 @@ const Cloud = (() => {
       out.sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
       Decks.setAll(out);
       st.lastSync = new Date(); st.error = null;
-      if (up && !st.notice) { st.notice = `Guardaste ${App.plural(up, 'mazo', 'mazos')} en tu cuenta.`; App.toast(st.notice); }
+      // aviso de fondo: no tapa un aviso con botón (como el "Deshacer" de borrar o restaurar)
+      if (up && !st.notice && !App.toastBusy()) { st.notice = `Guardaste ${App.plural(up, 'mazo', 'mazos')} en tu cuenta.`; App.toast(st.notice); }
     } catch (e) {
       st.error = friendly(e);
     }
@@ -773,7 +774,7 @@ App.register({
     const s = Cloud.state, v = this.view;
     const err = id => (this.msg && this.msg.form === id ? `<div class="banner tone-bad" role="alert"><span>${esc(this.msg.text)}</span></div>` : '');
     const head = (sub, extra = '') => `<div class="vhead"><div><h1>Grupos</h1><p>${sub}</p></div>${extra}</div>`;
-    if (!Cloud.configured) { this.el.innerHTML = `${head('Para compartir mazos con amigos hay que conectar Firebase.')}<div class="card"><p class="note">El paso a paso está en el README del proyecto.</p></div>`; return; }
+    if (!Cloud.configured) { this.el.innerHTML = `${head('Para compartir mazos con amigos hay que conectar Firebase.')}<div class="card"><p class="note">Falta configurar Firebase en <code>site/js/firebase-config.js</code>. Mientras tanto, tus mazos se guardan en este dispositivo.</p></div>`; return; }
     if (s.status !== 'in') {
       const inv = v.mode === 'join' && v.code;
       this.el.innerHTML = `${head('Creá grupos con tus amigos, compartí los mazos que quieras y valorá los de los demás.')}
@@ -1037,7 +1038,7 @@ App.register({
     const head = `<div class="vhead"><div><h1>Cuenta</h1><p>Tu usuario guarda tus mazos en la nube y te deja compartirlos con tus grupos.</p></div></div>`;
     if (s.status === 'off') {
       this.el.innerHTML = `${head}<div class="card"><h2>Falta conectar Firebase</h2>
-        <p class="note">Los usuarios y los grupos se guardan en Firebase, un servicio gratis de Google. Hay que crearlo una vez y pegar sus datos en <code>site/js/firebase-config.js</code>. El paso a paso está en el README del proyecto.</p>
+        <p class="note">Los usuarios y los grupos se guardan en Firebase, un servicio gratis de Google. Hay que crear el proyecto una vez, pegar sus datos en <code>site/js/firebase-config.js</code> y cargar las reglas de <code>firestore.rules</code>.</p>
         <p class="note">Mientras tanto, la app funciona igual y tus mazos se guardan en este dispositivo.</p></div>`;
       return;
     }
