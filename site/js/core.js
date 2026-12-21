@@ -57,6 +57,7 @@ const App = (() => {
     download: svg('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>'),
     share: svg('<path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
     paste: svg('<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M9 10h6M9 14h6M9 18h3"/>'),
+    meta: svg('<path d="M8 21h8M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/>'),
   };
 
   // ---- registro de herramientas ----
@@ -66,7 +67,7 @@ const App = (() => {
   const register = t => { tools.push(t); };
 
   function renderNav() {
-    const link = t => `<a href="#${t.id}" data-nav="${t.id}" aria-current="false">${t.icon || ''}<span>${esc(t.short || t.title)}</span></a>`;
+    const link = t => `<a href="#${t.id}" data-nav="${t.id}" aria-current="false" title="${esc(t.title)}">${t.icon || ''}<span>${esc(t.short || t.title)}</span></a>`;
     // barra lateral (PC): todas las herramientas; pestañas (celular): las marcadas con tab, como mucho 5
     $('#nav-side').innerHTML = tools.filter(t => t.nav).map(link).join('');
     $('#nav-tab').innerHTML = tools.filter(t => t.tab).slice(0, 5).map(link).join('');
@@ -393,35 +394,53 @@ const App = (() => {
   }
 
   // número de versión: tiene que coincidir con CACHE en sw.js ('bitacora-vN'); se muestra en Ajustes
-  const VERSION = 17;
+  const VERSION = 18;
 
   return { $, $$, esc, confirm, money, ars, inPesos, Fx, fdate, plural, store, on, emit, settings, setSetting, PRICE_LABEL, PRICE_ORDER, ICONS, register, tools, go, route, currentId, toast, toastBusy, copy, download, Prices, Cards, imgUrl, start, VERSION };
 })();
 
-/* ---------- Inicio ---------- */
+/* ---------- Inicio: tus mazos como pilas de cartas, accesos rápidos y lo más jugado del meta ---------- */
 App.register({
   id: 'inicio', title: 'Inicio', short: 'Inicio', nav: true, tab: true, icon: App.ICONS.inicio,
   init(el) {
     this.el = el;
-    App.on('prices', () => { if (App.currentId() === 'inicio') this.show(); });
-    App.on('decks', () => { if (App.currentId() === 'inicio') this.show(); });
+    const again = () => { if (App.currentId() === 'inicio') this.show(); };
+    ['prices', 'decks', 'cards', 'meta', 'settings'].forEach(ev => App.on(ev, again));
   },
   show() {
-    const { esc, tools, Prices } = App;
-    const cards = tools.filter(t => t.home).map(t => `
-      <a class="tool" href="#${t.id}">
-        <span class="ic">${t.icon || ''}</span>
-        <b>${esc(t.title)}</b>
-        <span>${esc(t.desc || '')}</span>
-        ${t.status ? `<em>${esc(t.status() || '')}</em>` : ''}
-      </a>`).join('');
-    const tone = Prices.state === 'ok' ? '' : Prices.state === 'loading' ? '' : 'tone-warn';
+    const { esc, money, Prices, ICONS } = App;
+    App.Cards.load(); Meta.load();
+    const decks = Decks.all();
+    const ready = Prices.state === 'ok';
+    const mazos = decks.filter(d => !Decks.isList(d));
+    const total = ready ? mazos.reduce((s, d) => s + Decks.price(d).total, 0) : 0;
+    const lead = !decks.length ? 'Armá tu primer mazo: elegí las cartas mirando las imágenes o pegá la lista del simulador.'
+      : ready && mazos.length ? `${mazos.length === 1 ? 'Tu mazo vale' : `Entre los ${mazos.length} valen`} <b>${esc(money(total))}</b> hoy.`
+      : esc(Prices.statusText());
+    const piles = decks.slice(0, 12).map(d => CardUI.pileItem(d, { href: `#mazo/${encodeURIComponent(d.id)}` })).join('');
+    const tok = (href, icon, label, gold) => `<a class="token" href="${href}"><span class="tk${gold ? ' gold' : ''}">${icon}</span>${label}</a>`;
+    const M = Meta.data, src = (M && M.source) || {};
+    const top = Meta.ranked().slice(0, 6);
+    const metaBlock = top.length ? `
+      <section class="hmeta">
+        <div class="sec-row"><h2 class="sec">Lo más jugado</h2><a class="more" href="#meta">Ver el meta</a></div>
+        <div class="mtiles">${top.map(l => `<a class="mtile" href="#meta/${encodeURIComponent(l.num)}">
+          <span class="mband" style="background:${CardUI.colorBand(l.num)}" aria-hidden="true"></span>
+          <span class="mt-in"><b>${esc(Meta.pct(l.info.share))}</b><span>${esc(Meta.leaderName(l.num))}</span></span></a>`).join('')}</div>
+        <p class="note">${src.set ? `Formato ${esc(src.set)} · ` : ''}${src.decks ? `${src.decks.toLocaleString('es-AR')} mazos de torneo, ` : ''}de onepiece.gg</p>
+      </section>` : '';
+    const warn = Prices.state === 'missing' || Prices.state === 'error' ? `<div class="banner tone-warn"><b>Precios</b><span>${esc(Prices.statusText())}</span></div>` : '';
     this.el.innerHTML = `
-      <div class="hero">
-        <h1>¡Bienvenidos a bordo, nakamas!</h1>
-        <p>Armá tu tripulación de cartas, mirá cuánto vale el botín en TCGplayer y calculá si llegás al letal. En el celular o en la PC.</p>
-      </div>
-      ${tone ? `<div class="banner ${tone}"><b>Precios</b><span>${esc(Prices.statusText())}</span></div>` : `<p class="note">${esc(Prices.statusText())}</p>`}
-      <div class="tools">${cards}</div>`;
+      <svg class="deco" viewBox="0 0 420 420" aria-hidden="true"><circle cx="210" cy="210" r="200" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="210" cy="210" r="150" fill="none" stroke="currentColor"/><path d="M210 30 226 194 390 210 226 226 210 390 194 226 30 210 194 194Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      <div class="home-head"><h1>Tus mazos</h1><p>${lead}</p></div>
+      ${warn}
+      <div class="piles">${piles}${CardUI.pileNew()}</div>
+      <nav class="tokens" aria-label="Accesos rápidos">
+        ${tok('#mazo/nuevo', ICONS.plus, 'Nuevo mazo', true)}
+        ${tok('#cartas', ICONS.buscar, 'Buscar carta')}
+        ${tok('#meta', ICONS.meta, 'Meta')}
+        ${tok('#ajustes', ICONS.ajustes, 'Ajustes')}
+      </nav>
+      ${metaBlock}`;
   },
 });

@@ -18,11 +18,25 @@ Un índice con todas las cartas del juego y su imagen.
 - Al tocar una carta se abre su ficha: la imagen grande, el texto, el poder, el counter, sus versiones y lo que sale cada una. Hay un link a TCGplayer para comprarla.
 - **Recomendaciones:** en la ficha de un líder ves las cartas que más se juegan con él en los torneos del último mes, con cuántas copias suelen ir. En cualquier otra carta ves qué líderes la juegan y qué cartas suelen acompañarla. Los datos salen de [onepiece.gg](https://onepiece.gg/meta/).
 
+### Inicio
+
+- Tus mazos aparecen como pilas de cartas, con el líder arriba y lo que vale cada uno. Arriba ves cuánto valen todos juntos.
+- Accesos rápidos para crear un mazo, buscar una carta, ver el meta y los ajustes.
+- **Lo más jugado:** los líderes que más se usan en los torneos del momento.
+
+### Meta de torneos
+
+- Una página con los líderes más jugados en los torneos del último mes, ordenados por cuánto se juegan.
+- Al tocar un líder ves las cartas que más se juegan con él: en qué parte de los mazos aparece cada una, cuántas copias suele llevar y lo que sale su versión más barata.
+- **Armar un mazo con esta base:** crea un mazo con el líder y esas cartas, con las copias que suelen llevar, para que lo completes hasta 50.
+- Los datos salen de [onepiece.gg](https://onepiece.gg/meta/) y se actualizan una vez por día.
+
 ### Armar mazos y listas de cartas, y ver cuánto cuestan
 
 - **Creás un mazo de dos formas:** eligiendo las cartas mirando las imágenes (tocás + en cada una) o pegando la lista que te da el simulador o cualquier página de mazos. Mientras armás, el buscador muestra solo los colores de tu líder.
 - **Listas de cartas:** además de mazos, podés armar listas sin líder ni límites (cualquier cantidad de copias) para anotar lo que querés comprar o mostrar lo que vendés.
 - **El precio total aparece bien grande**, y abajo ves cuánto suma cada carta.
+- **De un vistazo:** cuántos personajes, eventos y cartas con counter tiene el mazo, y su curva de costo.
 - **Mezclás versiones de una misma carta:** por ejemplo, 3 comunes y 1 paralela. Cada copia cuenta con el precio de su versión, así ves lo que vale tu mazo de verdad.
 - **"Lo que más pesa"** te muestra qué cartas encarecen el mazo, por si buscás reemplazos más baratos.
 - **La app te avisa** si el mazo no tiene 50 cartas o si te pasaste de 4 copias de alguna.
@@ -98,7 +112,8 @@ site/                    lo que se publica
   css/app.css            colores, letra y componentes (tokens en :root)
   js/core.js             App: navegación por #hash, guardado, precios, fichas de cartas, íconos, avisos
   js/mazos.js            Decks (datos, lectura de listas, precio), las vistas de mazos y la lista visual
-  js/cartas.js           CardUI, índice de cartas, ficha y modo armado
+  js/cartas.js           CardUI, índice de cartas, ficha y modo armado; Meta (datos del meta de torneos)
+  js/meta.js             página Meta: líderes más jugados y sus cartas
   js/letal.js            pantalla de la calculadora
   js/letal-engine.js     motor de cálculo (sin interfaz)
   js/letal-worker.js     corre el motor en segundo plano
@@ -116,11 +131,11 @@ CLAUDE.md                notas detalladas para hacer cambios
 ### Sumar o cambiar una herramienta
 
 - Cada herramienta es un archivo que llama a `App.register({ id, title, short, icon, nav, tab, home, desc, status, init, show })` y tiene su `<section class="view" id="view-ID">` y su `<script>` en `index.html`.
-  - `nav` la muestra en la barra lateral, `tab` en las pestañas del celular (máximo 5) y `home` como tarjeta en Inicio.
+  - `nav` la muestra en la barra lateral de la PC y `tab` en la barra flotante del celular (máximo 5: hoy están Inicio, Mazos, Cartas, Letal y Grupos). Meta y Ajustes se abren desde los accesos rápidos de Inicio y Cuenta desde el botón de arriba.
 - Si sumás archivos, agregalos a la lista `CORE` de `sw.js` para que funcionen sin conexión.
 - **En cada cambio subí la versión:** `CACHE = 'bitacora-vN'` en `sw.js` y `VERSION = N` en `core.js`, con el mismo número. Así la app detecta la versión nueva y se recarga sola. El número aparece en Ajustes.
 - Probá la sintaxis de cada JS que toques con `node --check archivo.js`.
-- **Estilo:** al estilo Material, con superficies tonales en los azules del dorso de las cartas y el dorado para la acción principal y los precios. Usa una sola letra (Manrope), sin mayúsculas sostenidas, con radios de 28, 16, 12 y 8 px.
+- **Estilo "mesa de juego":** las cartas son las protagonistas. Los mazos son pilas de cartas, el arte va con marco dorado, los números en fichas redondas como los DON!! y en el celular la navegación es una barra flotante con íconos. Colores del dorso de las cartas (azules, dorado y blanco), con el dorado para la acción principal, los precios y lo elegido. Títulos y números con Bricolage Grotesque, el resto con Figtree.
 - Todo el texto de la interfaz va en español rioplatense (voseo).
 
 ### Precios y cartas

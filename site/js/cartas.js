@@ -30,6 +30,29 @@ const CardUI = (() => {
     }
     return top ? img(linePid(top), Prices.cardName(top.num) || top.num) : '<span class="noimg"></span>';
   }
+  // franja con los colores de una carta: uno solo, o dos partidos al medio como en un líder bicolor
+  function colorBand(num) {
+    const c = Cards.get(num);
+    const cols = (c && c.colors.length ? c.colors : []).map(x => COLOR_CSS[x] || '#888');
+    if (!cols.length) return 'var(--surface-3)';
+    return cols.length === 1 ? cols[0] : `linear-gradient(90deg, ${cols[0]} 50%, ${cols[1]} 50%)`;
+  }
+  // un mazo como pila de cartas: arriba el líder (en las listas, la carta más cara) y la ficha con la cantidad
+  function pileItem(d, o = {}) {
+    const k = Decks.counts(d);
+    const p = Prices.state === 'ok' ? Decks.price(d) : null;
+    const warn = !k.list && k.main !== 50;
+    const lname = k.leader ? (Prices.cardName(k.leader.num) || k.leader.num) : '';
+    const sub = k.list ? `Lista de ${App.plural(k.total, 'carta', 'cartas')}` : `${lname || 'Sin líder'}${warn ? ` · ${k.main} de 50` : ''}`;
+    return `<a class="pitem" href="${o.href}">
+      <span class="pile" aria-hidden="true"><i></i><i></i><span class="ptop">${leaderImg(d)}</span><span class="ptok${warn ? ' warn' : ''}">${k.list ? k.total : k.main}</span></span>
+      <span class="pname">${esc(d.name)}</span>
+      <span class="psub">${esc(sub)}</span>
+      ${o.chips || ''}
+      <span class="ppill${p ? '' : ' none'}">${p ? App.money(p.total) : Prices.state === 'loading' ? 'Calculando…' : 'Sin precio'}</span>
+    </a>`;
+  }
+  const pileNew = () => `<a class="pitem pnew" href="#mazo/nuevo"><span class="pile" aria-hidden="true"><span class="ptop">${App.ICONS.plus}</span></span><span class="pname">Nuevo mazo o lista</span></a>`;
   // texto de efecto con las palabras clave resaltadas
   const effect = t => esc(t).replace(/\[([^\]]{1,40})\]/g, '<span class="kwe">[$1]</span>').replace(/\n/g, '<br>');
 
@@ -131,7 +154,7 @@ const CardUI = (() => {
     return vcache;
   }
 
-  return { img, dots, effect, basePid, fromPrice, isLeaderCard, changeQty, qtyIn, lineEntry, linePid, leaderImg, sets, versions, KIND_NAME, COLOR_CSS };
+  return { img, dots, effect, basePid, fromPrice, isLeaderCard, changeQty, qtyIn, lineEntry, linePid, leaderImg, colorBand, pileItem, pileNew, sets, versions, KIND_NAME, COLOR_CSS };
 })();
 
 /* Meta de torneos (data/meta.json, lo baja la tarea diaria de onepiece.gg): para cada líder, sus cartas más jugadas
@@ -178,7 +201,12 @@ const Meta = (() => {
     return [...acc.values()].map(o => ({ num: o.num, share: total ? o.score / total : 0, copies: o.cw ? Math.round(o.copies / o.cw) : null }))
       .sort((a, b) => b.share - a.share).slice(0, max);
   }
-  return { load, leader, leadersFor, together, MIN_DECKS, get data() { return data; }, get state() { return state; } };
+  // todos los líderes con mazos de torneo, del más jugado al menos jugado
+  const ranked = () => (data ? Object.entries(data.leaders).filter(([, i]) => i.decks > 0).map(([num, info]) => ({ num, info }))
+    .sort((a, b) => b.info.share - a.info.share || b.info.decks - a.info.decks) : []);
+  const pct = v => `${(Math.round((+v || 0) * 10) / 10).toLocaleString('es-AR')}%`; // parte del meta, que ya viene en %
+  const leaderName = num => App.Prices.cardName(num) || (App.Cards.get(num) || {}).name || (leader(num) || {}).name || num;
+  return { load, leader, leadersFor, together, ranked, pct, leaderName, MIN_DECKS, get data() { return data; }, get state() { return state; } };
 })();
 
 /* ---------- índice ---------- */
@@ -421,6 +449,7 @@ App.register({
         <h2>Lo que más se juega con este líder</h2>
         <p class="note">En ${L.decks} ${L.decks === 1 ? 'mazo' : 'mazos'} de torneo con ${esc(nameOf(num))}${L.share ? `, que es el ${String(L.share).replace('.', ',')}% del meta` : ''}. Cada carta dice cuántas copias suele llevar y en qué parte de los mazos aparece.</p>
         <div class="rgrid">${L.cards.map(([n, w, cp]) => tile(n, `${copies(cp)}en el ${pct(w)}`)).join('')}</div>
+        <p class="note"><a href="#meta/${encodeURIComponent(num)}">Ver este líder en Meta</a>, con el resto de los líderes del formato.</p>
         ${foot(L.slug)}
       </div>`;
     }

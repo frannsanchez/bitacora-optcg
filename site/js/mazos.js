@@ -175,31 +175,18 @@ App.register({
     if (typeof Cloud !== 'undefined' && Cloud.state.status === 'in') Cloud.loadGroups(); // nombres de los grupos donde compartiste
     const decks = Decks.all();
     const ready = Prices.state === 'ok';
+    // cada mazo es una pila de cartas con su líder arriba, el nombre y el precio
     const item = d => {
-      const k = Decks.counts(d);
-      const p = ready ? Decks.price(d) : null;
-      const lname = k.leader ? (Prices.cardName(k.leader.num) || k.leader.num) : '';
       const lab = typeof Cloud !== 'undefined' ? Cloud.shareLabel(d) : '';
       const chips = [
-        k.list ? `<span class="achip">${plural(k.total, 'carta', 'cartas')}</span>`
-          : `<span class="achip${k.main === 50 ? '' : ' warn'}">${k.main === 50 ? '50 cartas' : `${k.main} de 50`}</span>`,
         lab && lab !== 'Privado' ? `<span class="achip on">${esc(lab)}</span>` : '',
         d.ejemplo ? '<span class="achip">Ejemplo</span>' : '',
       ].join('');
-      return `<a class="deck withimg" href="#mazo/${encodeURIComponent(d.id)}">
-        <span class="dimg">${CardUI.leaderImg(d)}</span>
-        <span class="dinfo">
-          <b>${esc(d.name)}</b>
-          <small>${k.list ? 'Lista de cartas' : lname ? esc(lname) : 'Sin líder'}</small>
-          <span class="chips-row">${chips}</span>
-        </span>
-        ${p ? `<span class="price" title="${p.missing ? esc(`${plural(p.missing, 'carta', 'cartas')} sin precio no suman`) : ''}">${money(p.total)}</span>`
-            : `<span class="price none">${Prices.state === 'loading' ? 'Calculando…' : 'Sin precio'}</span>`}
-      </a>`;
+      return CardUI.pileItem(d, { href: `#mazo/${encodeURIComponent(d.id)}`, chips: chips ? `<span class="chips-row">${chips}</span>` : '' });
     };
     const mazos = decks.filter(d => !Decks.isList(d)), listas = decks.filter(Decks.isList);
     const both = mazos.length && listas.length;
-    const section = (title, arr) => (arr.length ? `${both ? `<h2 class="sec">${title}</h2>` : ''}<div class="decks">${arr.map(item).join('')}</div>` : '');
+    const section = (title, arr) => (arr.length ? `${both ? `<h2 class="sec">${title}</h2>` : ''}<div class="pilegrid">${arr.map(item).join('')}</div>` : '');
     this.el.innerHTML = `
       <div class="vhead">
         <div><h1>Mazos</h1><p>${esc(Prices.statusText())}</p></div>
@@ -394,8 +381,8 @@ App.register({
       ${back}
       <div class="deck-cols">
         <div class="dtop">
-          <div class="dhead">
-            <span class="dimg lg">${CardUI.leaderImg(d)}</span>
+          <div class="dhero">
+            <span class="hcard" aria-hidden="true"><i></i><span class="ptop">${CardUI.leaderImg(d)}</span></span>
             <div class="dh-text">
               <h1 class="deck-title">${esc(d.name)}</h1>
               ${ro ? `<p class="dsub">De <b>${esc(d.ownerName || 'otro jugador')}</b></p>` : ''}
@@ -408,6 +395,7 @@ App.register({
             <span class="big">${ready ? money(p.total) : '—'}</span>
             <span class="src">${esc(src)}</span>
           </div>
+          ${this.statsHTML(d, k)}
           <div class="dact">${actions}</div>
         </div>
         <div class="dmain">
@@ -455,6 +443,7 @@ App.register({
     const hint = grid ? (ro ? 'Tocá una carta para ver su ficha.' : 'Tocá una carta para ver su ficha y sus versiones.')
       : ro ? 'Tocá una carta para ver qué versiones usa.' : 'Tocá una carta para sumar o sacar copias de cada versión (por ejemplo, 3 comunes y 1 paralela).';
     return `
+      ${this.curveHTML(d, k)}
       <div class="ptools">
         <div class="seg" role="radiogroup" aria-label="Cómo ver las cartas">
           <button type="button" role="radio" data-dview="lista" aria-checked="${!grid}">${ICONS.list}Lista</button>
@@ -466,6 +455,44 @@ App.register({
       <p class="note">${hint}</p>
       ${!d.cards.length ? `<div class="card"><p class="note">Todavía no tiene cartas.${ro ? '' : ' Tocá “Agregar cartas” para sumarlas con imágenes.'}</p></div>`
         : grid ? `<div class="cgrid">${lines}</div>` : `<ul class="clist">${lines}</ul>`}`;
+  },
+  // fichas con lo básico: personajes, eventos, escenarios y cuántas cartas tienen counter (sin el líder)
+  statsHTML(d, k) {
+    const C = App.Cards;
+    if (!C.list.length || !d.cards.length) return '';
+    const n = { Character: 0, Event: 0, Stage: 0, counter: 0 };
+    for (const c of d.cards) {
+      if (k.leader && c.num === k.leader.num) continue;
+      const card = C.get(c.num);
+      if (!card) continue;
+      if (n[card.type] != null) n[card.type] += c.qty;
+      if (card.counter) n.counter += c.qty;
+    }
+    const w = (v, a, b) => [v, v === 1 ? a : b];
+    const items = k.list
+      ? [w(k.total, 'carta', 'cartas'), [new Set(d.cards.map(c => c.num)).size, 'distintas']]
+      : [w(n.Character, 'personaje', 'personajes'), w(n.Event, 'evento', 'eventos'), ...(n.Stage ? [w(n.Stage, 'escenario', 'escenarios')] : []), [n.counter, 'con counter']];
+    return `<div class="dstats">${items.map(([v, l]) => `<span class="stat"><b>${v}</b>${l}</span>`).join('')}</div>`;
+  },
+  // cuántas cartas hay de cada costo, sin el líder (las de 10 o más van juntas)
+  curveHTML(d, k) {
+    const C = App.Cards;
+    if (k.list || !C.list.length) return '';
+    const counts = new Array(11).fill(0);
+    let any = 0;
+    for (const c of d.cards) {
+      if (k.leader && c.num === k.leader.num) continue;
+      const card = C.get(c.num);
+      if (!card || card.cost == null) continue;
+      counts[Math.min(10, card.cost)] += c.qty; any += c.qty;
+    }
+    if (!any) return '';
+    const max = Math.max(...counts);
+    const said = counts.map((n, i) => `${i === 10 ? '10 o más' : i}: ${n}`).join(', ');
+    return `<div class="card curve"><h2>Curva de costo</h2>
+      <div class="cbars" role="img" aria-label="Cartas por costo. ${said}">${counts.map(n => `<span class="cb"><span class="cbn">${n || ''}</span><span class="cbb${n ? '' : ' zero'}" style="height:${n ? Math.max(6, Math.round(72 * n / max)) : 2}px"></span></span>`).join('')}</div>
+      <div class="cbl" aria-hidden="true">${counts.map((_, i) => `<span>${i === 10 ? '10+' : i}</span>`).join('')}</div>
+    </div>`;
   },
   // todas las versiones de una carta, con cuántas copias tenés de cada una y su + y −
   versionsPanel(num, k) {
@@ -744,7 +771,7 @@ App.register({
     const headH = pesos ? 196 : 170, footH = 72;
     const H = headH + rows * (th + lineH) + (rows - 1) * gap + footH + pad;
     // fuente e imágenes (con permiso del CDN para dibujarlas; el ?c=1 evita usar copias guardadas sin ese permiso)
-    try { await Promise.race([Promise.all(['800 48px Manrope', '700 26px Manrope', '600 22px Manrope'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* sigue con la letra del sistema */ }
+    try { await Promise.race([Promise.all(['800 48px "Bricolage Grotesque"', '700 26px Figtree', '600 22px Figtree'].map(f => document.fonts.load(f))), new Promise(r => setTimeout(r, 3000))]); } catch (e) { /* sigue con la letra del sistema */ }
     const load = pid => new Promise(res => {
       if (!pid) return res(null);
       const im = new Image(); im.crossOrigin = 'anonymous'; im.decoding = 'async';
@@ -756,7 +783,7 @@ App.register({
     if (seq !== this.seq) return;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const x = cv.getContext('2d');
-    const F = (w, s) => `${w} ${s}px Manrope, system-ui, sans-serif`;
+    const F = (w, s) => (w >= 800 ? `${w} ${s}px "Bricolage Grotesque", Figtree, system-ui, sans-serif` : `${w} ${s}px Figtree, system-ui, sans-serif`);
     const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
     const fit = (text, max) => {
       const s0 = String(text); if (x.measureText(s0).width <= max) return s0;
