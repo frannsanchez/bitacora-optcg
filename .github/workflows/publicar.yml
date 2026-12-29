@@ -1,4 +1,4 @@
-# Publica la app en GitHub Pages con los precios del día.
+# Publica la app en Firebase Hosting y en GitHub Pages con los precios del día.
 # Corre sola todos los días, cada vez que subís un cambio, o a mano desde la pestaña Actions.
 name: Publicar app y precios
 
@@ -40,6 +40,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+      # el mismo sitio, para la tarea que publica en Firebase
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sitio
+          path: site
+          retention-days: 1
 
   publicar:
     needs: armar
@@ -58,3 +64,38 @@ jobs:
       - id: reintento
         if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
+
+  # Publica el mismo sitio en Firebase Hosting (firebase.json y .firebaserc). Necesita el secreto
+  # FIREBASE_SERVICE_ACCOUNT (Settings → Secrets and variables → Actions); sin él no publica nada y deja un aviso.
+  # Solo toca Hosting: las reglas de Firestore se siguen cargando a mano en la consola.
+  firebase:
+    needs: armar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      HAY_CLAVE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+    steps:
+      - name: Avisar si falta la clave
+        if: env.HAY_CLAVE != 'true'
+        run: echo "::notice::Falta el secreto FIREBASE_SERVICE_ACCOUNT, así que no se publica en Firebase Hosting."
+      - uses: actions/checkout@v4
+        if: env.HAY_CLAVE == 'true'
+      - uses: actions/setup-node@v4
+        if: env.HAY_CLAVE == 'true'
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v8
+        if: env.HAY_CLAVE == 'true'
+        with:
+          name: sitio
+          path: site
+      - name: Publicar en Firebase Hosting
+        if: env.HAY_CLAVE == 'true'
+        env:
+          CLAVE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase.json
+        run: |
+          printf '%s' "$CLAVE" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          npx --yes firebase-tools@16.0.1 deploy --only hosting --non-interactive
