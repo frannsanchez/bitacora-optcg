@@ -104,7 +104,7 @@ Esta sección es para consultar cuando haya que hacerle cambios a la app.
 
 ### Cómo está armada
 
-HTML, CSS y JavaScript sin frameworks ni compilación. GitHub Pages publica la carpeta `site/`.
+HTML, CSS y JavaScript sin frameworks ni compilación. La carpeta `site/` se publica en Firebase Hosting y, durante la mudanza, también en GitHub Pages.
 
 ```
 site/                    lo que se publica
@@ -125,6 +125,8 @@ site/                    lo que se publica
 scripts/sync.mjs         baja precios, ediciones y fichas de TCGCSV, la cotización del dólar y el meta de onepiece.gg
 firestore.rules          reglas de seguridad de Firebase
 .github/workflows/       publicar.yml: la tarea que publica todo
+firebase.json            qué carpeta publica Firebase Hosting y con qué caché
+.firebaserc              a qué proyecto de Firebase se publica
 CLAUDE.md                notas detalladas para hacer cambios
 ```
 
@@ -140,7 +142,7 @@ CLAUDE.md                notas detalladas para hacer cambios
 
 ### Precios y cartas
 
-- La tarea `.github/workflows/publicar.yml` corre en cada push a `main`, todos los días a las 03:23 UTC (00:23 en Argentina) y a mano desde **Actions → Publicar app y precios → Run workflow**.
+- La tarea `.github/workflows/publicar.yml` corre en cada push a `main`, todos los días a las 03:23 UTC (00:23 en Argentina) y a mano desde **Actions → Publicar app y precios → Run workflow**. GitHub puede atrasar la corrida diaria varias horas.
 - `scripts/sync.mjs` baja de [TCGCSV](https://tcgcsv.com) (espejo diario de TCGplayer, categoría One Piece) los precios Market, Low y Mid de cada producto, las ediciones con su fecha y la ficha de cada carta. Mid es la "Listed Median" de TCGplayer.
 - `sync.mjs` también baja el meta de torneos de onepiece.gg (un pedido por día a `api.dotgg.gg/cgfw/getmetasnapshot`) y lo guarda en `site/data/meta.json`: por líder, sus 12 cartas más jugadas en los últimos 30 días. No es una API pública documentada: si cambia o falla, la tarea sigue y la app muestra las fichas sin recomendaciones.
 - `sync.mjs` también guarda en `prices.json` (`fx`) la cotización del dólar blue y del Banco Nación, como respaldo para cuando la app no puede consultar DolarApi.
@@ -148,6 +150,18 @@ CLAUDE.md                notas detalladas para hacer cambios
 - **Moneda:** `App.money()` recibe dólares y muestra US$ o pesos según lo elegido en Cuenta (`settings.currency` y `settings.fxType`). `App.Fx` pide la cotización de venta a `https://dolarapi.com/v1/ambito/dolares`, la guarda en el dispositivo y la renueva cada media hora.
 - La versión "común" de cada número es la que elige `sync.mjs`. Los nombres de TCGplayer son irregulares, así que para reconocer las versiones se usan `Prices.isBase` y `Prices.variant`.
 - **Si los precios dejan de actualizarse:** GitHub pausa las tareas programadas después de 60 días sin cambios en el repositorio y avisa por mail. Se reactiva en **Actions**, eligiendo la tarea y tocando **Enable workflow**.
+
+### Publicar en Firebase Hosting
+
+`publicar.yml` arma el sitio una vez y lo publica en GitHub Pages y en Firebase Hosting. Para que publique en Firebase hace falta, por única vez:
+
+1. **Activar Hosting:** en la [consola de Firebase](https://console.firebase.google.com/project/bitacora-optcg/hosting) tocá **Comenzar** y avanzá hasta el final. Los comandos que muestra no hacen falta. Ahí queda a la vista la dirección de la app.
+2. **Crear la cuenta que publica:** en [Google Cloud → Cuentas de servicio](https://console.cloud.google.com/iam-admin/serviceaccounts?project=bitacora-optcg), creá una llamada `github-publicar` con dos roles: **Administrador de Firebase Hosting** y **Visualizador de claves de API**. Así puede publicar la web, pero no ver los usuarios ni los mazos.
+3. **Bajar su clave:** entrá a esa cuenta → **Claves** → **Agregar clave** → **Crear clave nueva** → **JSON**. Es secreta: no la subas al repositorio ni la mandes por chat.
+4. **Guardarla en GitHub:** en [Settings → Secrets and variables → Actions](https://github.com/frannsanchez/bitacora-optcg/settings/secrets/actions) → **New repository secret**, con el nombre `FIREBASE_SERVICE_ACCOUNT` y todo el contenido del archivo. Después borrá el archivo de tu computadora.
+5. **Revisar los dominios:** en Firebase → Authentication → Configuración → Dominios autorizados tiene que estar la dirección nueva.
+
+Sin ese secreto la tarea sigue publicando en GitHub Pages y deja un aviso. Si una publicación sale mal, en Firebase → Hosting se puede volver a una versión anterior.
 
 ### Usuarios y grupos (Firebase)
 
